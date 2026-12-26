@@ -4,7 +4,7 @@ import { stringify } from 'yaml';
 import { canonicalJson } from '../../infrastructure/secret.service';
 import { decodeTag, encodeTag, workspaceTag } from '../../infrastructure/kong/tags';
 import { CREDENTIAL_SCHEMAS } from '../entities/entities.types';
-import { compareCapturedSchemas } from '../config-transfer/schema-comparison';
+import { capturedSchemasCompatible } from '../config-transfer/schema-comparison';
 import { entitySchema, normalizeEntityPayload, schemaFields, UUID } from '../config-transfer/schema-normalization';
 import { comparisonFail, comparisonSchemas } from './comparison-types';
 import type { ComparisonInventory, ComparisonIssue, ComparisonObject, ComparisonPolicy, LogicalObject, PromoteCompilation, PromoteMapping, PromoteOptions } from './comparison-types';
@@ -202,7 +202,7 @@ export function compilePromoteDocument(inputSource: ComparisonInventory, target:
     const targetSchemas = {...selectedSchemas,entities:{[Object.keys(selectedSchemas.entities)[0]]:target.schemas[Object.keys(selectedSchemas.entities)[0]]},
       plugins:object.entityType==='plugins'?{[String(sourceObject.payload.name)]:target.pluginSchemas[String(sourceObject.payload.name)]}:{},kongVersion:target.version,adapterVersion:targetBundle.adapterVersion};
     if (object.entityType==='plugins' && !target.enabledPlugins.includes(String(sourceObject.payload.name))) blockers.push({code:'GOVERNANCE_PROMOTE_PLUGIN_UNAVAILABLE',objectKey:object.objectKey});
-    try { if (!compareCapturedSchemas(selectedSchemas,targetSchemas).kong15ValidationEquivalent) blockers.push({code:'GOVERNANCE_PROMOTE_SCHEMA_INCOMPATIBLE',objectKey:object.objectKey}); }
+    try { if (!capturedSchemasCompatible(selectedSchemas,targetSchemas)) blockers.push({code:'GOVERNANCE_PROMOTE_SCHEMA_INCOMPATIBLE',objectKey:object.objectKey}); }
     catch { blockers.push({code:'GOVERNANCE_PROMOTE_SCHEMA_INCOMPATIBLE',objectKey:object.objectKey}); }
     try {
       const effective={...(existing?.payload??{}),...payload};

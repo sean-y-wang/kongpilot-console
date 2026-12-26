@@ -1,4 +1,4 @@
-import { kongCapabilities } from '../../infrastructure/kong/kong-capabilities';
+import { isSupportedKong, kongCapabilities } from '../../infrastructure/kong/kong-capabilities';
 import {canonicalJson} from '../../infrastructure/secret.service';
 import type {CapturedSchemaBundle} from '../configuration/configuration.types';
 
@@ -80,4 +80,12 @@ export function compareCapturedSchemas(left:CapturedSchemaBundle,right:CapturedS
  return{readOnly:true,normalization:'named-record-fields-v1',...metadata,exactEqual:Object.values(metadata).every(Boolean)&&entries.every(e=>e.exactEqual),
   namedFieldOrderEquivalent:Object.values(metadata).every(Boolean)&&entries.every(e=>e.valid&&e.namedFieldOrderEquivalent),
   kong15ValidationEquivalent:kong15&&Object.values(metadata).every(Boolean)&&entries.every(e=>e.valid&&e.kong15ValidationEquivalent),schemas:entries};
+}
+/** Exact version-matched schema compatibility gate for supported Kong lines.
+ * Kong 1.5.x retains its lazy string-minimum equivalence; 1.3.x / 1.4.x require
+ * strict namedFieldOrderEquivalent (no len_min=1 relaxation); unsupported lines fail closed. */
+export function capturedSchemasCompatible(left:CapturedSchemaBundle,right:CapturedSchemaBundle):boolean{
+ if(!isSupportedKong(left.kongVersion)||left.kongVersion!==right.kongVersion)return false;
+ const compared=compareCapturedSchemas(left,right);
+ return kongCapabilities(left.kongVersion).full?compared.kong15ValidationEquivalent:compared.namedFieldOrderEquivalent;
 }

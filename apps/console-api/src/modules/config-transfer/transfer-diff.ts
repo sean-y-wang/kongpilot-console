@@ -7,7 +7,7 @@ import { assertCompleteCaptureGraph } from './deck-serializer';
 import { configurationNativeIdentity } from './deck-normalizer';
 import type { DiffOptions, NormalizedTransferGraph, TransferDiff, TransferChange, TransferObject } from './transfer.types';
 import { transferFail } from './transfer.types';
-import {compareCapturedSchemas} from './schema-comparison';
+import {capturedSchemasCompatible} from './schema-comparison';
 import {rollbackSchemasCompatible} from './rollback-schema-comparison';
 
 const equal = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonicalJson(b);
@@ -55,7 +55,7 @@ export function diffTransferGraphs(baseline: CaptureGraph, target: NormalizedTra
   assertCompleteCaptureGraph(baseline);
   const mode = options.mode ?? 'merge';
   if (mode === 'rollback' && options.rollbackBaselineVerified !== true) transferFail('CONFIGURATION_FRESH_ROLLBACK_BASELINE_REQUIRED');
-  const schemaCompatible=mode==='rollback'?rollbackSchemasCompatible(baseline.schemas,target.schemas,target.objects.filter(object=>object.entityType==='plugins').map(object=>object.payload.name as string)):compareCapturedSchemas(baseline.schemas,target.schemas).kong15ValidationEquivalent;
+  const schemaCompatible=mode==='rollback'?rollbackSchemasCompatible(baseline.schemas,target.schemas,target.objects.filter(object=>object.entityType==='plugins').map(object=>object.payload.name as string)):capturedSchemasCompatible(baseline.schemas,target.schemas);
   if (!sameScope(baseline.scope, target.scope) || baseline.kongVersion !== target.schemas.kongVersion || baseline.adapterVersion !== target.schemas.adapterVersion
     || !schemaCompatible) transferFail('CONFIGURATION_DIFF_SCOPE_MISMATCH');
   if (mode === 'sync' && options.syncConfirmed !== true) transferFail('CONFIGURATION_SYNC_CONFIRMATION_REQUIRED');
