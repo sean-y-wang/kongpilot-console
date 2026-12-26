@@ -94,13 +94,15 @@ html[data-appearance] .sidebar-footer { border-color: var(--kp-border); }
 html[data-appearance] .header-divider { background: var(--kp-border); }
 html[data-appearance] .sidebar-footer .ant-tag, html[data-appearance] .header-stage { background: var(--kp-soft); color: var(--kp-muted); border-color: transparent; border-radius: 4px; }
 html[data-appearance] .user-avatar { background: var(--kp-selected); color: var(--kp-blue); }
-html[data-appearance] .stat-card .ant-statistic-content { color: var(--kp-text); font-size: 35px; font-weight: 600; }
+html[data-appearance] .stat-card .ant-statistic-content { color: var(--kp-text); font-size: 35px; font-weight: 600; font-variant-numeric: tabular-nums; }
+html[data-appearance] .stat-card { height: auto; min-height: 112px; }
+html[data-appearance] .stat-card .ant-card-body { padding: 20px; }
 html[data-appearance] .stat-card .ant-statistic-title { color: var(--kp-body); }
 html[data-appearance] .stat-caption { color: var(--kp-muted); }
 html[data-appearance] .stat-icon, html[data-appearance] .source-icon, html[data-appearance] .overview-shortcut > .anticon:first-child {
   background: var(--kp-soft); border-color: var(--kp-divider); color: var(--kp-body); box-shadow: none; border-radius: var(--kp-radius);
 }
-html[data-appearance] .cluster-overview-name, html[data-appearance] .vitals-stat-value { color: var(--kp-text); }
+html[data-appearance] .cluster-overview-name, html[data-appearance] .vitals-stat-value { color: var(--kp-text); font-variant-numeric: tabular-nums; }
 html[data-appearance] .source-summary-info strong, html[data-appearance] .info-grid dd { color: var(--kp-body); }
 html[data-appearance] .info-grid dt, html[data-appearance] .source-summary-info span { color: var(--kp-muted); }
 html[data-appearance] .connection-note, html[data-appearance] .inventory-item, html[data-appearance] .migration-root,
@@ -108,6 +110,7 @@ html[data-appearance] .json-preview, html[data-appearance] .portal-json,
 html[data-appearance] .portal-document pre, html[data-appearance] .portal-markdown pre { background: var(--kp-soft); color: var(--kp-body); border-color: var(--kp-divider); border-radius: var(--kp-radius); }
 html[data-appearance] .inventory-item span, html[data-appearance] .overview-shortcut small { color: var(--kp-muted); }
 html[data-appearance] .inventory-item strong, html[data-appearance] .overview-shortcut strong { color: var(--kp-text); }
+html[data-appearance] .inventory-item strong { font-variant-numeric: tabular-nums; }
 html[data-appearance] .overview-shortcut:hover { border-color: var(--kp-blue); box-shadow: var(--kp-shadow); }
 html[data-appearance] .card-title-icon { color: var(--kp-body); }
 html[data-appearance] .source-summary + .source-summary { border-color: var(--kp-divider); }
@@ -199,7 +202,7 @@ html[data-appearance] .login-form::before { background: var(--kp-soft); }
 .sidebar-navigation { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--kp-border) transparent; }
 .sidebar-navigation::-webkit-scrollbar { width: 6px; }
 .sidebar-navigation::-webkit-scrollbar-thumb { background: var(--kp-border); border-radius: 6px; }
-.sidebar-navigation-content { padding-bottom: 8px; }
+.sidebar-navigation-content { padding-bottom: 16px; }
 .navigation-group + .navigation-group { margin-top: 8px; }
 .navigation-group-toggle { display: flex; align-items: center; gap: 8px; width: calc(100% - 24px); height: 32px; margin: 0 12px 3px; padding: 0 12px; border: 0; border-radius: var(--kp-radius); color: var(--kp-muted); background: transparent; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
 .navigation-group-toggle:hover { background: var(--kp-soft); color: var(--kp-text); }
