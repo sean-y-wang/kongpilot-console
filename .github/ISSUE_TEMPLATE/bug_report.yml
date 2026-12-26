@@ -4,20 +4,20 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: "Security issues must be reported privately (see SECURITY.md). Never paste secrets, real hostnames or IPs. / 安全问题请私密报告，勿粘贴密钥或真实地址。"
+      value: "Security issues must be reported privately (see SECURITY.md). Never paste secrets, real hostnames, internal names, or IPs. / 安全问题请私密报告，勿粘贴密钥或真实地址。"
   - type: input
     id: version
-    attributes: {label: KongPilot version / 版本, placeholder: v1.0.0-rc.2}
+    attributes: {label: KongPilot version / 版本, placeholder: "main (<commit>) / v1.0.0-rc.2"}
     validations: {required: true}
   - type: input
     id: kong
-    attributes: {label: Kong version, placeholder: "1.5.1"}
+    attributes: {label: Kong version / Kong 版本, placeholder: "1.3.0 / 1.4.x / 1.5.1"}
     validations: {required: true}
   - type: dropdown
     id: deploy
     attributes:
       label: Deployment / 部署方式
-      options: [Quickstart compose, Production compose, Other]
+      options: [Quickstart compose, Production compose, Local source dev, Other]
     validations: {required: true}
   - type: textarea
     id: what

@@ -2,6 +2,12 @@ name: Feature request / 功能建议
 description: Suggest an idea / 提出新想法
 labels: [enhancement]
 body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Component / 相关模块
+      options: [console-api, console-web, portal-web, docs, deploy / images, other]
+    validations: {required: false}
   - type: textarea
     id: problem
     attributes: {label: Problem / 要解决的问题}
