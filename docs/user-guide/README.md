@@ -2,9 +2,10 @@
 
 [简体中文](README.zh-CN.md)
 
-The manuals are written in Chinese (`zh-CN`) and are also bundled into the console's built-in **Manual** page, so they live in [`docs/manuals/`](../manuals/README.md).
+The console manuals are currently authored in Simplified Chinese; the console user guide and production operations guide are also bundled into the console UI under "手册" (`/help/user-guide`, `/help/operations-guide`).
 
-- [Console user guide / 控制台用户手册](../manuals/console-user-guide.md)
-- [Advanced configuration reference / 高级配置参考](../manuals/advanced-configuration-reference.md)
-- [Technical operations reference / 技术运维参考](../manuals/technical-operations-reference.md)
-- Screenshots: [`docs/manuals/shots/`](../manuals/shots/)
+- **[Console user guide (zh-CN)](../manuals/console-user-guide.md)** — login, scope, multi-dimension search, entities, plugins, RBAC, Vitals, approvals & self-approval switch, recycle bin, audit, snapshots & GitOps
+- **[Developer portal guide (zh-CN)](developer-portal-guide.md)** — portal isolation boundary, admin publishing, developer registration, apps, credential request/reveal/rotation/revocation, Kong 1.3 gating
+- **[Manuals index (zh-CN)](../manuals/README.md)** — overview of all manuals and published screenshots ([`docs/manuals/shots/`](../manuals/shots/))
+- [Advanced configuration reference (zh-CN)](../manuals/advanced-configuration-reference.md) (historical reference)
+- [Technical operations reference (zh-CN)](../manuals/technical-operations-reference.md) (historical reference)

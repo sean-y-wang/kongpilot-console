@@ -5,12 +5,12 @@
 | Section | What you'll find |
 |---|---|
 | [Getting started](getting-started/quickstart.md) | Run the Docker Compose demo in minutes ([中文](getting-started/quickstart.zh-CN.md)) |
-| [User guide](user-guide/README.md) | Console user guide and manuals (zh-CN) |
-| [Operations](operations/README.md) | Production deployment, backup/restore, upgrade, TLS, monitoring, recovery |
-| [Architecture](architecture/README.md) | Components, security model, approval workflow, audit integrity |
+| [User guide](user-guide/README.md) | Console user manual & standalone Developer Portal guide (zh-CN) |
+| [Operations](operations/README.md) | Production deployment, backup/restore, two-scenario DB rollback, immutable image acceptance |
+| [Architecture](architecture/README.md) | System overview, security & governance, Kong 1.3–1.5 compatibility, configuration lifecycle |
 | [Security plans & reviews](architecture/security/README.md) | Per-milestone security test plans, RBAC test plan, dependency inventory |
-| [Decisions (ADRs)](decisions/README.md) | Why things are the way they are |
-| [Reference](reference/README.md) | Configuration / environment variables, API overview, Kong & decK compatibility |
-| [Development](development/README.md) | Local setup, testing, release process |
-| [Project history](project-history/README.md) | Milestones, M11 acceptance journey, lessons learned |
-| [Design](design/README.md) | Brand identity and CSS variables |
+| [Decisions (ADRs)](decisions/README.md) | Architectural Decision Records (ADR 0001–0011) |
+| [Reference](reference/README.md) | Env vars, Kong 1.3–1.5 matrix, Kong 1.5 baseline, decK, Redis, WCAG 2.1 AA accessibility |
+| [Development](development/README.md) | Local setup, fixtures, testing, image CI checks, release process |
+| [Design](design/README.md) | Brand identity and Indigo-Violet SaaS CSS tokens |
+| [Project history (archive)](project-history/README.md) | Historical milestones, rc.2 acceptance records, and lessons learned (**archive only, not current ops guidance**) |
