@@ -1,45 +1,29 @@
-# KongPilot 简约磨砂视觉变量
+# KongPilot 视觉变量（Indigo-Violet SaaS）
 
-2026-10-12。以用户提供的 agent.xfyun.cn 简约企业控制台方向为准。浅色以灰白基底、白色容器和中性灰文字为主，靛蓝只点缀交互；不添加背景渐变、光效或大面积模糊。
+当前实现遵循现代浅色/深色 SaaS 工作台方向：浅灰白画布、纯白/深石墨实体侧栏与面板、柔和阴影与胶囊式标签，靛蓝紫仅用于主操作与选中态；全部文字与状态色满足 WCAG 2.1 AA ≥ 4.5:1 对比度（见 [无障碍与对比度规范](../reference/accessibility.md)，`python3 scripts/verification/contrast-check.py` 校验 192 项 `OK` / 0 `FAIL`）。
 
-当前实现：[CSS 变量与组件样式](../../packages/contracts/src/pilot-appearance.css)、[Ant Design 主题](../../packages/contracts/src/pilot-theme.ts)、[2px 线性图标](../../packages/contracts/src/PilotIcon.tsx)。以下是可直接使用的浅色变量清单：
+源码真值：[Ant Design 主题](../../packages/contracts/src/pilot-theme.ts)、[CSS 变量与组件样式](../../packages/contracts/src/pilot-appearance.css)、[线性图标](../../packages/contracts/src/PilotIcon.tsx)。
 
-```css
-html[data-appearance='light'] {
-  --kp-canvas: #F7F8FA;                   /* 页面基底，不做玻璃 */
-  --kp-panel: #FFFFFF;                   /* 侧栏实体白色 */
-  --kp-surface: rgba(255,255,255,.75);    /* 卡片与顶栏 */
-  --kp-control: rgba(255,255,255,.65);    /* 输入控件 */
-  --kp-border: rgba(0,0,0,.08);
-  --kp-divider: rgba(0,0,0,.04);
-  --kp-text: #1D2129;                    /* 主标题、选中项 */
-  --kp-body: #4E5969;                    /* 正文、表格、菜单 */
-  --kp-muted: #86909C;                   /* 描述、时间、备注 */
-  --kp-blue: #59668D;                    /* 低饱和靛蓝 */
-  --kp-blue-hover: #68769B;
-  --kp-danger: #B95C63;
-  --kp-danger-hover: #A24C53;
-  --kp-selected: rgba(89,102,141,.06);
-  --kp-row-hover: rgba(89,102,141,.025);
-  --kp-radius: 8px;
-  --kp-glass-blur: 10px;
-  --kp-shadow: 0 2px 12px rgba(0,0,0,.06),
-               0 1px 2px rgba(0,0,0,.02);
-}
-```
+## 核心色板
 
-字体栈：`Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif`。优先使用本机可用字体，本次不引入外部字体下载。
+| 语义变量 | 浅色 (`light`) | 深色 (`dark`) |
+| --- | --- | --- |
+| 画布 (`canvas`) | `#F6F7FB` | `#0F1420` |
+| 侧栏 / 卡片面板 (`panel` / `surface`) | `#FFFFFF` | `#171E2E` |
+| 柔和底 / 标签 (`soft`) | `#F1F3F9` | `#1F273B` |
+| 选中态 (`selected`) | `#EEF0FF` | `#232A4A` |
+| 主标题 (`text`) | `#0F1729` | `#EEF1F8` |
+| 正文 (`body`) | `#475069` | `#CCD2E0` |
+| 辅助文字 (`muted`) | `#5A637D` | `#A2ABC0` |
+| 主操作 / 链接 (`primary`) | `#4F46E5`（浅色按钮渐变至 `#6554F0`） | `#9AA3FF`（实色，配深色文字 `#0F1420`） |
+| 导航选中文字 (`nav-active`) | `#4338CA` | `#B8BFFF` |
+| 成功 (`success`) | `#0B7A3D`（底 `#E8F7EE`） | `#5FD196`（底 `#142921`） |
+| 警告 (`warning`) | `#8D5B08`（底 `#FDF4E3`） | `#E6B95C`（底 `#2B2315`） |
+| 危险 (`danger`) | `#B42318`（底 `#FDECEB`） | `#F49797`（底 `#2F1B20`） |
+| 边框 (`border` / `borderSecondary`) | `#E6E9F0` / `#EEF0F6` | `rgba(255,255,255,0.09)` / `rgba(255,255,255,0.06)` |
 
-主卡片和顶栏使用 `background: var(--kp-surface)`、`backdrop-filter: blur(var(--kp-glass-blur))`、1px 细描边和柔和阴影。侧栏使用 `var(--kp-panel)`，显式关闭 backdrop-filter；页面和主布局不模糊。
+## 排版与圆角
 
-标题字重 600、正文 400、按钮与菜单选中态 500。表头使用浅灰白半透明底和 600 字重，普通行不使用斑马纹，仅 hover 单行淡变色。业务标签使用浅灰底、辅助文字色和 4px 小圆角；插件/危险等语义状态标签保留状态色。
-
-主按钮白字、8px 圆角，仅有 `inset 0 1px 0 rgba(255,255,255,.12)` 微弱高光。编辑/删除为文字操作，分别使用靛蓝/低饱和红；输入 focus 是细靛蓝边框，无扩散光效。分页去除多余边框，保留禁用状态、键盘焦点及原有 size/offset 游标行为。
-
-菜单选中态为 2px × 16px 左侧短竖线与极淡背景，不使用大块深蓝。导航、Services 操作、搜索、分页和外观开关使用本地 SVG 2px stroke，尺寸与间距统一；装饰图标不干扰按钮/菜单的读屏名称。
-
-页面按正式产品呈现：标题直接使用功能名称，不附英文装饰眉题或重复教程。侧栏底部仅保留滚动操作，不展示授权宣传语、Gateway 标签或 M0–M8 阶段标记；主页面不展示实现说明页脚。必要的确认、风险、软隔离和审批执行提示按实际操作保留，门户用户自定义内容与页面链接不删除。
-
-深色继续支持切换，使用对应深色变量和实体侧栏，保持可读性。租户自定义门户主题色仍生效。减少透明度偏好或不支持 backdrop-filter 的浏览器降级为清晰实体面板。表格固定操作列使用不透明表面，避免横向滚动时文字透叠。
-
-实页截图 · 本次验证记录
+- 字体栈：`Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif`（优先系统字体，不引入外部字体下载）。
+- 圆角：`borderRadius: 10px`、`borderRadiusLG: 14px`、标签胶囊 `999px`。
+- 表格时间列使用 `font-variant-numeric: tabular-nums` 等宽数字，防止刷新时列宽抖动。

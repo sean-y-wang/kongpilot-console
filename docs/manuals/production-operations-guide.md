@@ -1,18 +1,16 @@
 # KongPilot 部署与运维手册
 
-**Kong 网关管理平台** · v1.0 · 仓库 `kongpilot-console` · M0–M10 已技术验收，M11 分项交付中 · 更新日期 2026-10-15
+**Kong 网关管理平台** · v1.0 · 仓库 `kongpilot-console` · 更新日期 2026-12-26
 
-本手册面向部署工程师、平台管理员和运维值班人员，按照环境准备、安装、接入、验证、维护和恢复的顺序介绍 KongPilot。日常页面操作见 [用户使用手册](console-user-guide.md)。KongPilot 是独立的管理平台，仅通过 Kong OSS 1.5.x Admin API 管理网关配置；**不修改 Kong 源码、镜像或插件实现，不直连或改动 Kong 数据库**。平台数据库与网关存储分离，已有 Kong 不需要因安装控制台而替换。
+本手册面向部署工程师、平台管理员和运维值班人员，按照环境准备、安装、接入、验证、维护和恢复的顺序介绍 KongPilot。日常页面操作见 [用户使用手册](console-user-guide.md)。KongPilot 是独立的管理平台，仅通过 Kong OSS **1.3.x–1.5.x** Admin API 管理网关配置（`1.5.x` 完整支持，`1.3.x` / `1.4.x` 有限支持）；**不修改 Kong 源码、镜像或插件实现，不直连或改动 Kong 数据库**。平台数据库与网关存储分离，已有 Kong 不需要因安装控制台而替换。
 
-平台应用技术验收与正式站点准入分别判断。M0–M10 已有功能、权限、凭证、审计与恢复证据；隔离验收环境不能代替持久生产站点。发布必须冻结 KongPilot 的源码、镜像和 SQL 摘要，完成平台依赖处置、持久部署、恢复演练及首期启用提供者的现场联调。旧发布包保留原摘要，不能仅改标签就作为新品牌版本。
-
-**M9、M10 已完成技术阶段验收，M11 正在完成最终集成与验收。** 本轮新增控制面配置、身份权限、监控通道和实体说明审批，并补充凭证、Target 与定时变更入口。历史分项成功、迁移试验或当前源码构建通过均不能替代最终冻结包的验收。正式生产部署继续使用本手册的生产入口；实验 Compose、开发绑定和 RAM 验收环境不作为生产安装方案。当前状态统一见 M11 进展 和 已提交检查点。
+平台应用技术验收与正式站点准入分别判断。发布必须冻结 KongPilot 的源码、镜像和 SQL 摘要，完成平台依赖处置、持久部署、恢复演练及首期启用提供者的现场联调。旧发布包保留原摘要，不能仅改标签就作为新版本。Redis 支持单机模式及 Redis Cluster 模式（`REDIS_MODE=cluster`、`REDIS_CLUSTER_NODES`、`REDIS_KEY_PREFIX`），详见仓库文档 `docs/reference/redis.zh-CN.md`。
 
 ## 1. 先确定部署方式
 
 | 场景 | 推荐方式 | 是否启动 Kong |
 | --- | --- | --- |
-| 已有生产 Kong 1.5.x | 管理平台独立部署，叠加 `compose.external-kong.yml` | 不启动自带 Kong 或 Kong 数据库，不替换已有网关 |
+| 已有生产 Kong 1.3.x–1.5.x | 管理平台独立部署，叠加 `compose.external-kong.yml` | 不启动自带 Kong 或 Kong 数据库，不替换已有网关 |
 | 新建演示/兼容验证环境 | 基础 Compose + 对应环境配置 | 启动官方 `kong:1.5.1` 与专用 PostgreSQL |
 | 已有 KongPilot/KongOS 环境升级 | 沿用原 Compose project、卷、数据库和密钥 | 只更新明确选定的平台服务 |
 
@@ -310,9 +308,23 @@ PostgreSQL 恢复需留意旧 PL/pgSQL CHECK 函数的 search_path：原 dump �
 
 ## 15. 发布、回滚与值班
 
-发布顺序：冻结版本和镜像 → 备份/恢复点 → 维护窗口 → migrator → 受控更新平台 API/Web/Portal → readiness、登录、权限、已选业务代理与审计抽测 → 恢复 worker 和业务操作。发布记录保留原镜像摘要和实际回执。
+发布顺序：冻结版本和镜像（镜像验收见仓库文档 `docs/operations/immutable-image-acceptance.md`）→ 备份/恢复点（`pg_dump -Fc` 并用 `pg_restore --list` 校验，见 `docs/operations/console-postgres-backup-restore.md`）→ 维护窗口 → migrator → 受控更新平台 API/Web/Portal → readiness、登录、权限、自审批开关保持关闭（`super_admin_self_approval=false`）、已选业务代理与审计抽测 → 恢复 worker 和业务操作。发布记录保留原镜像摘要和实际回执。
 
-应用回滚要求旧镜像兼容当前 schema；数据库回滚会丢弃恢复点之后业务，需按 RPO 与恢复计划执行。网关配置回滚用 KongPilot 的新 Diff/确认/审批流程，不能绕过平台直接同步 Admin。不要更改已经应用的 SQL 或删除失败历史。
+### 双场景数据库回滚
+
+应用回滚要求旧镜像兼容当前 schema；不要修改已应用的 SQL 或删除失败历史。升级涉及 `052`/`053`/`054` 等新迁移时，按以下两种场景选择回滚方式：
+
+- **场景 1（未产生新数据事实）：** 若库中尚未产生任何自审批投票/工单，且尚未写入任何 Kong 1.3.x / 1.4.x 的快照或计划版本记录：
+  1. 按迁移**逆序**执行 `deploy/db-rollback/` 中对应的 `.down.sql`（例如先 `054_m8_kong_13_15_version_checks.down.sql` → `053_m11_self_approval_v2_stages.down.sql` → `052_m11_super_admin_self_approval.down.sql`）。
+  2. 将部署配置中的镜像标签切回上一稳定版本，执行 `docker compose ... up -d --force-recreate` 重启四个服务。
+- **场景 2（已产生新事实，down 脚本拒绝回滚）：** down 脚本会主动检查并拒绝破坏已有自审批或 1.3/1.4 快照事实：
+  1. 停止 `console-api`、`console-web`、`portal-web`。
+  2. 使用与数据库主版本匹配的 `pg_restore --clean --if-exists`，从升级前生成的 `pg_dump -Fc` 备份全量恢复平台数据库（会丢弃备份点之后的数据，按 RPO 评估）。
+  3. 将镜像标签切回上一稳定版本并 `--force-recreate` 重启服务，复验健康检查与审计链。
+
+网关配置回滚始终通过 KongPilot 生成新的 Diff/确认/审批流程完成，不能绕过平台直接同步 Admin。
+
+### 常见故障排查
 
 | 症状 | 首先核对 | 处理方向 |
 | --- | --- | --- |
