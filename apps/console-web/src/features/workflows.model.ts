@@ -54,3 +54,31 @@ export function workflowPolicyPayload(kind: string, values: any): WorkflowPolicy
         threshold: stage.mode === 'all' ? null : stage.mode === 'any' ? 1 : stage.threshold, selector };
     }) };
 }
+
+export type WorkflowListProgressSummary =
+  | { kind: 'stage-active'; text: string }
+  | { kind: 'stage-completed'; text: string; selfApproved: boolean }
+  | { kind: 'not-required' }
+  | { kind: 'empty' }
+  | { kind: 'rejected' }
+  | { kind: 'approved'; text: string; selfApproved: boolean }
+  | { kind: 'pending'; text: string }
+  | { kind: 'unapproved'; text: string };
+
+/** Pure view-model helper for the workflow list `审批进度` column (V1 tally & V2 stages). */
+export function workflowListProgressSummary(row: Workflow): WorkflowListProgressSummary {
+  const stage = row.approval?.stages?.find(item => item.state === 'active');
+  if (stage) return { kind: 'stage-active', text: `${stage.name} · ${stage.votes}/${stage.threshold}` };
+  if (row.approval?.stages?.length) {
+    const approved = row.approval.stages.filter(item => item.state === 'approved').length;
+    return { kind: 'stage-completed', text: `${approved}/${row.approval.stages.length} 阶段通过`, selfApproved: row.selfApproved === true };
+  }
+  if (!row.approvalRequired) return { kind: 'not-required' };
+  const tally = row.approvalTally;
+  if (!tally) return { kind: 'empty' };
+  if (tally.rejections > 0) return { kind: 'rejected' };
+  if (tally.approvals >= tally.required) return { kind: 'approved', text: `已批准 ${tally.approvals}/${tally.required}`, selfApproved: row.selfApproved === true };
+  return row.state === 'pending'
+    ? { kind: 'pending', text: `待审批 0/${tally.required}` }
+    : { kind: 'unapproved', text: `未审批 0/${tally.required}` };
+}

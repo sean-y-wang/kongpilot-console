@@ -240,7 +240,7 @@ export class KongService {
     if (health && body !== undefined) throw new BadRequestException({ code: 'INVALID_KONG_BODY', message: '健康状态置位不接受配置请求体' });
     const before = await this.cluster(clusterId);
     if (!isSupportedKong(before.version ?? '') || before.status === 'disabled') {
-      throw new ConflictException({ code: 'KONG_VERSION_INCOMPATIBLE', message: '变更准备仅支持可用的 Kong OSS 1.5.x 集群' });
+      throw new ConflictException({ code: 'KONG_VERSION_INCOMPATIBLE', message: '变更准备仅支持可用的 Kong OSS 1.3.x–1.5.x 集群' });
     }
     if (scheduled && (before.revision !== scheduled.clusterRevision || transportScopeFor(before.admin_url, before.transport_scope) !== scheduled.transportScope)) {
       throw new ConflictException({ code: 'KONG_SCHEMA_PREPARATION_CHANGED', message: '变更准备期间集群发生变化，请重新生成计划' });

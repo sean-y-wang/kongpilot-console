@@ -52,6 +52,7 @@ export function annotationWorkflowFixture(){
    else {if(r.revision!==p[3])return null;if(sql.includes("SET status='deleted'")){if(r.status!=='active')return null;Object.assign(r,{status:'deleted',deleted_at:new Date().toISOString(),retention_until:new Date(Date.now()+p[4]*86400000).toISOString()});}
     else {if(r.status!=='deleted')return null;Object.assign(r,{status:'active',deleted_at:null,retention_until:null});}}
    r.revision++;r.updated_at=new Date().toISOString();phaseHook.afterApply?.();return clone(r);}
+  if(sql.includes('m11_self_approval_permitted'))return {ok:false};
   throw new Error(`Unimplemented Source annotation fixture SQL: ${sql}`);
  };
  const exec=(sql:string,p:any[]=[])=>{writes.push(sql);const match=sql.match(/^INSERT INTO (annotation_change_intents|entity_annotation_requests|annotation_workflow_mutation_facts)\(([^)]+)\)/);if(!match)throw new Error('Unexpected fixture exec');
