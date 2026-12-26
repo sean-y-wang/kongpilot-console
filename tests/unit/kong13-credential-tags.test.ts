@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { withoutUnsupportedTags } from '../../apps/console-api/src/modules/workspaces/workspace-resolver.service';
 import { diffTransferGraphs, normalizeCaptureGraph, serializeDeck11 } from '../../apps/console-api/src/modules/config-transfer';
@@ -208,5 +210,24 @@ describe('Kong 1.3 configuration-native credential rollback/write path', () => {
     expect(postCall[3]).not.toHaveProperty('tags');
     expect(kong.schema).toHaveBeenCalledWith(cid, 'keyauth_credentials');
     expect(credStore.save).toHaveBeenCalledWith(cid, consumerId, 'key-auth', createdCred, body);
+  });
+
+  it('aligns persisted Kong version checks with 1.3.x-1.5.x via SQL054 without mutating historical migrations', () => {
+    const up = readFileSync(resolve('apps/console-api/src/infrastructure/migrations/054_m8_kong_13_15_version_checks.sql'), 'utf8');
+    const down = readFileSync(resolve('deploy/db-rollback/054_m8_kong_13_15_version_checks.down.sql'), 'utf8');
+    const m011 = readFileSync(resolve('apps/console-api/src/infrastructure/migrations/011_m8_configuration.sql'), 'utf8');
+    const m027 = readFileSync(resolve('apps/console-api/src/infrastructure/migrations/027_m11_target_result_observations.sql'), 'utf8');
+
+    for (const name of ['config_snapshot_versions_kong_version_check', 'configuration_plan_versions_kong_version_check', 'm11_validate_target_result_observation']) {
+      expect(up).toContain(name);
+      expect(down).toContain(name);
+    }
+    expect(up).toContain("'^1\\.[345]\\.\\d+$'");
+    expect(up).toContain("'^1\\.[345]\\.[0-9]+$'");
+    expect(down).toContain("'^1\\.5\\.\\d+$'");
+    expect(down).toContain("'^1\\.5\\.[0-9]+$'");
+    expect(down).toContain("DELETE FROM schema_migrations WHERE name = '054_m8_kong_13_15_version_checks.sql'");
+    expect(m011).toContain("CHECK(kong_version ~ '^1\\.5\\.\\d+$')");
+    expect(m027).toContain("v_cluster.version!~'^1\\.5\\.[0-9]+$'");
   });
 });
