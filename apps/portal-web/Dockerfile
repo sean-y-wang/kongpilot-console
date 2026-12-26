@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
-FROM node:22.23.3-bookworm@sha256:0e5f906573693feaa1e21057ebdcfdb5bd5021f050b2dc7c9deceb629c7da2a8 AS build
+FROM node:22.24.0-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63 AS build
 WORKDIR /app
 RUN chown node:node /app
 USER node
@@ -16,23 +16,22 @@ COPY --chown=node:node apps/portal-web apps/portal-web
 COPY --chown=node:node packages packages
 RUN npm run build -w @kongpilot/portal-web
 
-FROM nginx:stable-alpine@sha256:47928bf67eb62a1863cb08d9ecb52d3e704304ba614eaee17884204677702951 AS runtime
+FROM nginx:stable-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682 AS runtime
 LABEL org.opencontainers.image.title="KongPilot Developer Portal" org.opencontainers.image.description="Kong 网关管理平台"
 # Runtime base digest stays frozen in deploy/images/toolchain.json. Prefer updating
-# that reviewed digest over mutable APK repositories. The temporary brotli-libs pin
-# below is the only approved exception; remove it when the digest catches up.
-# TEMPORARY overlay (owner-approved 2026-10-25): pin Alpine brotli-libs to the
-# fixed 1.2.1-r0 for CVE-2026-111497. The reviewed nginx:stable-alpine digest above
-# still ships vulnerable 1.2.0-r1; Alpine v3.24 main already has the fix. This is an
-# exact-version `apk add` of one package only — not a general repository upgrade and
-# not a risk-acceptance entry. Remove this RUN (and the matching
-# deploy/images/toolchain.json runtimePackageOverlays entry) as soon as a newer
-# reviewed nginx:stable-alpine digest that already contains brotli-libs>=1.2.1-r0 is
-# adopted. See docs/operations/immutable-image-acceptance.md.
+# that reviewed digest over mutable APK repositories. The temporary exact-version
+# overlays below are the only approved exceptions; remove them when the digest catches up.
+# TEMPORARY overlays (reviewed 2026-12-26): pin Alpine v3.24 busybox/busybox-binsh/ssl_client
+# to 1.37.0-r35 (CVE-2025-60876, CVE-2026-38753..38755, CVE-2026-124747, CVE-2026-140044)
+# and zlib to 1.4-r0 (CVE-2026-4738). Remove this RUN and the matching
+# deploy/images/toolchain.json runtimePackageOverlays entries as soon as a newer
+# reviewed nginx:stable-alpine-slim digest ships those versions.
 RUN set -eu; \
-    apk add --no-cache 'brotli-libs=1.2.1-r0'; \
-    installed="$(apk info -e -v brotli-libs)"; \
-    test "$installed" = 'brotli-libs-1.2.1-r0'
+    apk add --no-cache 'busybox=1.37.0-r35' 'busybox-binsh=1.37.0-r35' 'ssl_client=1.37.0-r35' 'zlib=1.4-r0'; \
+    test "$(apk info -e -v busybox)" = 'busybox-1.37.0-r35'; \
+    test "$(apk info -e -v busybox-binsh)" = 'busybox-binsh-1.37.0-r35'; \
+    test "$(apk info -e -v ssl_client)" = 'ssl_client-1.37.0-r35'; \
+    test "$(apk info -e -v zlib)" = 'zlib-1.4-r0'
 COPY --chmod=0644 deploy/nginx/portal-nginx.conf /etc/nginx/nginx.conf
 COPY --chmod=0644 deploy/nginx/portal.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/apps/portal-web/dist /usr/share/nginx/html

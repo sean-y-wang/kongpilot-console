@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
-FROM node:22.23.3-bookworm@sha256:0e5f906573693feaa1e21057ebdcfdb5bd5021f050b2dc7c9deceb629c7da2a8 AS build
+FROM node:22.24.0-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63 AS build
 WORKDIR /app
 # .dockerignore excludes local secrets, modules, build output and evidence.
 # A single source layer keeps managed Docker's vfs disk usage bounded.
@@ -7,7 +7,7 @@ COPY . .
 RUN --mount=type=secret,id=proxy_ca \
     set -eu; \
     if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
-    test "$(node --version)" = "v22.23.3"; \
+    test "$(node --version)" = "v22.24.0"; \
     test -x /usr/bin/cc; \
     node deploy/scripts/prepare-pcre1-engine.mjs; \
     chmod 0755 apps/console-api/native-bin; \
@@ -25,7 +25,7 @@ RUN --mount=type=secret,id=proxy_ca \
     cp -a /app/apps/console-api/native-bin /runtime/apps/console-api/native-bin; \
     cp -a /app/apps/console-api/src/infrastructure/migrations /runtime/apps/console-api/dist/infrastructure/migrations
 
-FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:ec2313763dd43931543bd03830466e0c409ce73a487e8d46f10db72d3b816c1c AS runtime
+FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af9713e0941b395b71a0cc861f218991076a73a28533 AS runtime
 LABEL org.opencontainers.image.title="KongPilot API" org.opencontainers.image.description="Kong 网关管理平台"
 # Runtime has Node, production dependencies and the fixed sandboxed PCRE1 worker.
 # Native compiler/headers/source archive stay in the build stage. Keep shell, npm

@@ -4,7 +4,7 @@
 
 ## 执行入口
 
-仓库的 `KongPilot source quality` 工作流在 pull request、向 `master`/`main` 推送、人工触发时运行。`immutable-images-amd64` 只在同一次运行的 `source-quality` 全部通过后启动，使用全新的 GitHub 托管 Ubuntu 24.04 runner 和仓库 `.node-version` 固定的 Node.js 22.23.3。
+仓库的 `KongPilot source quality` 工作流在 pull request、向 `master`/`main` 推送、人工触发时运行。`immutable-images-amd64` 只在同一次运行的 `source-quality` 全部通过后启动，使用全新的 GitHub 托管 Ubuntu 24.04 runner 和仓库 `.node-version` 固定的 Node.js 22.24.0。
 
 私有仓库中尚未合入默认分支的工作流不一定显示在 Actions 人工触发列表。维护者应先建立包含工作流的 PR，并确认实际产生了这两个检查；仅提交文件不代表 GitHub 已执行。流水线拒绝本机、自托管 runner、非 Linux amd64、Node 版本不匹配，防止在当前验收虚拟机上意外消耗 Docker 空间或选择已有资源。
 
@@ -27,9 +27,9 @@
 
 ## 固定依赖与原生组件
 
-`deploy/images/toolchain.json` 是人工复核的固定清单。三个 Dockerfile 的 builder、Dockerfile frontend、最终运行镜像都必须与清单对应。构建阶段使用包含编译工具的固定 Node 22.23.3 bookworm 镜像，消除构建时 `apt-get` 漂移；Nginx 使用固定 digest，禁止通用 `apk upgrade`。依赖升级通过审阅新 digest 后重新完整构建与验收完成，不能在旧 digest 上静默升级包。唯一获批的例外是 `runtimePackageOverlays`：在官方 `nginx:stable-alpine` 尚未发布已含修复包的 digest 之前，web/portal Dockerfile 可用精确版本的 `apk add 'pkg=ver'` 覆盖单个已修复包（当前：Alpine v3.24 `brotli-libs=1.2.1-r0`，CVE-2026-111497，base 仍为 1.2.0-r1）。这不是风险接受清单条目；新 digest 合入后必须删除对应 overlay 与 Dockerfile `RUN`。
+`deploy/images/toolchain.json` 是人工复核的固定清单。三个 Dockerfile 的 builder、Dockerfile frontend、最终运行镜像都必须与清单对应。构建阶段使用包含编译工具的固定 Node 22.24.0 bookworm 镜像，消除构建时 `apt-get` 漂移；Nginx 使用固定 `nginx:stable-alpine-slim` digest，禁止通用 `apk upgrade`。依赖升级通过审阅新 digest 后重新完整构建与验收完成，不能在旧 digest 上静默升级包。唯一获批的例外是 `runtimePackageOverlays`：在官方 `nginx:stable-alpine-slim` 尚未发布已含修复包的 digest 之前，web/portal Dockerfile 可用单条精确版本的 `apk add --no-cache 'pkg=ver' ...` 覆盖已修复包并逐项断言安装版本（此前临时固定的 `brotli-libs=1.2.1-r0` 已随基镜切换至 slim 退休；当前：Alpine v3.24 `busybox=1.37.0-r35`、`busybox-binsh=1.37.0-r35`、`ssl_client=1.37.0-r35`、`zlib=1.4-r0`）。这不是风险接受清单条目；新 digest 合入后必须删除对应 overlay 与 Dockerfile `RUN`。
 
-API 最终镜像继续使用固定 distroless Node 22 Debian 13 基底。PCRE 8.45 按固定上游源码和许可证 SHA 编译；PCRE 库静态链接到 helper，但 ELF 仍依赖 glibc，不能称为完全静态二进制。最终镜像必须实际执行原子分组、命名反向引用、未匹配、灾难回溯预算四个用例；在可写 Node 验收容器中的成功不能替代此验证。distroless 内真实 Node 若不等于 22.23.3，流水线直接失败，需更新正确的固定镜像，不能放宽检查。
+API 最终镜像继续使用固定 distroless Node 22 Debian 13 基底。PCRE 8.45 按固定上游源码和许可证 SHA 编译；PCRE 库静态链接到 helper，但 ELF 仍依赖 glibc，不能称为完全静态二进制。最终镜像必须实际执行原子分组、命名反向引用、未匹配、灾难回溯预算四个用例；在可写 Node 验收容器中的成功不能替代此验证。distroless 内真实 Node 若不等于 22.24.0，流水线直接失败，需更新正确的固定镜像，不能放宽检查。
 
 BuildKit 的最终文件系统 SBOM 之外，脚本生成一个绑定实际 image ID、manifest、原生二进制/源码/许可证 SHA 的 SPDX 原生组件补充清单，避免静态 PCRE 因包管理器不可见而漏报。PCRE 8.45 已停止维护，固定版本与沙箱不能充当漏洞豁免；发布评审需持续检查适用漏洞、沙箱约束和替换计划。
 

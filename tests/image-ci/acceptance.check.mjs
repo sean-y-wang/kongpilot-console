@@ -38,8 +38,8 @@ test('malformed entries are rejected',()=>{
 });
 test('checked-in list is scoped to the owner-approved unfixed findings only',()=>{
   const l=validateAcceptanceList(JSON.parse(readFileSync(new URL('../../deploy/security/image-vulnerability-acceptance.json',import.meta.url),'utf8')));
-  assert.equal(l.entries.filter(e=>e.image==='api').length,31);
-  const alpine=l.entries.filter(e=>e.image!=='api');assert.equal(alpine.length,8);
-  assert.ok(alpine.every(e=>e.id==='CVE-2026-92392'&&e.package==='curl'||e.id==='CVE-2025-60876'&&['busybox','busybox-binsh','ssl_client'].includes(e.package)));
-  assert.ok(l.entries.every(e=>e.expires==='2026-12-31'&&e.reason==='no upstream fix as of 2026-10-24'&&e.reviewer));
+  assert.equal(l.entries.filter(e=>e.image==='api').length,42);
+  assert.equal(l.entries.filter(e=>e.image!=='api').length,0);
+  const allowed=new Set(['libc6','gcc-14-base','libgcc-s1','libgomp1','libstdc++6','libssl3t64']);
+  assert.ok(l.entries.every(e=>allowed.has(e.package)&&e.accepted==='2026-12-26'&&e.expires==='2027-02-28'&&e.reason==='no upstream fix as of 2026-12-26'&&e.reviewer));
 });
