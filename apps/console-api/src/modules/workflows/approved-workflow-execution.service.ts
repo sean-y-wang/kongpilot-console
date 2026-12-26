@@ -1,3 +1,4 @@
+import { isSupportedKong } from '../../infrastructure/kong/kong-capabilities';
 import type {PortalInspectionInvocationOriginal,PortalInspectionInvocationVerifier} from './workflow-portal-inspection-invocation.types';
 import {isIP} from 'node:net';
 import { ConflictException, ForbiddenException, Injectable, OnModuleInit, Optional } from '@nestjs/common';
@@ -490,7 +491,8 @@ export class ApprovedWorkflowExecutionService implements OnModuleInit, ApprovedE
       if (approvals.length !== 1 || approvals[0].decision !== 'approve' || approvals[0].approver_id !== execution.approved_by || approvals[0].plan_hash !== execution.plan_hash
         || approvals[0].level !== 1 || stages.length !== 1 || stages[0].state !== 'approved' || stages[0].required_approvals !== 1 || stages[0].level !== 1
         || stages[0].plan_hash !== execution.plan_hash || !definition || definition.mode !== 'single' || definition.allow_self_approval !== false || definition.policy_hash !== plan.definition.policyHash
-        || workflow.requester_type === 'console' && workflow.requester_user_id === execution.approved_by) throw deny('APPROVED_DECISION_INVALID');
+        || workflow.requester_type === 'console' && workflow.requester_user_id === execution.approved_by && workflow.self_approved !== true) throw deny('APPROVED_DECISION_INVALID');
+      // SQL052: self-approved facts are re-validated (flag on + active super-admin) by verifyApprovalSet below/at seal.
     }
     if(plan.kind==='control-metadata') {
       // The fixed Native-zero handler can repair an unreachable Admin URL.
@@ -502,7 +504,7 @@ export class ApprovedWorkflowExecutionService implements OnModuleInit, ApprovedE
     }
     const cluster = await tx.one<any>('SELECT id,admin_url,transport_scope,revision,execution_mode,version,status FROM clusters WHERE id=$1 AND deleted_at IS NULL', [plan.clusterId]);
     const workspace = await this.workspaces.resolve(plan.clusterId, plan.workspaceId);
-    if (!cluster || cluster.status === 'disabled' || cluster.revision !== plan.scope.clusterRevision || cluster.execution_mode !== plan.executionMode || !/^1\.5\.\d+$/.test(cluster.version ?? '')
+    if (!cluster || cluster.status === 'disabled' || cluster.revision !== plan.scope.clusterRevision || cluster.execution_mode !== plan.executionMode || !isSupportedKong(cluster.version ?? '')
       || workspace.status !== 'active' || workspace.revision !== plan.scope.workspaceRevision || transportScopeFor(cluster.admin_url, cluster.transport_scope) !== plan.scope.transportScope) throw stale();
     if(plan.kind==='configuration_v2')await this.assertConfigurationOrigin(plan,execution.execution_actor_id,'write',tx);
     const loaded:Loaded={execution,workflow,version,plan,snapshot,rows,...(approvalSet?{approvalSet}:{})};

@@ -52,7 +52,7 @@ const stubs: Record<string, string> = {
 import React from 'react';const h=React.createElement,frame=()=>globalThis.__annotationFrame;
 const Box=({children,extra})=>h('div',null,extra,children);
 export const Button=({children,onClick,disabled,loading})=>h('button',{onClick,disabled:disabled||loading},children);
-export const Card=Box,Space=Box,Tag=Box,InputNumber=Box,Select=Box,Table=Box,Checkbox=Box,Spin=Box,Tabs=Box;
+export const Card=Box,Space=Box,Tag=Box,Tooltip=Box,InputNumber=Box,Select=Box,Table=Box,Checkbox=Box,Spin=Box,Tabs=Box;
 export const Alert=({message,description})=>h('div',{role:'alert'},message,description);
 export const Descriptions=({items})=>h('div',null,items.map(v=>h('div',{key:v.key},v.label,v.children)));
 export const Drawer=({open,title,children,extra})=>open?h('section',null,h('h2',null,title),extra,children):null;

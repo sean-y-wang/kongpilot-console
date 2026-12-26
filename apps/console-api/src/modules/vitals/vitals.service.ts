@@ -1,3 +1,4 @@
+import { isSupportedKong } from '../../infrastructure/kong/kong-capabilities';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { DbService } from '../../infrastructure/db.service';
@@ -48,7 +49,7 @@ export class VitalsService {
       configured: settings.enabled, collectorEnabled: collector, catalogRevision: settings.catalogRevision, credentialGeneration: settings.credentialGeneration,
       permissions: { setup: await this.authz.isPlatformAdmin(actor.user), nodeMetrics: whole, clusterMetrics: whole },
       capabilities: { qps: available, statusCodes: available, latency: available, bandwidth: available, serviceTopN: available, consumerTopN: available && collector, nodes: !!native && whole, routeDrilldown: available },
-      limitations: ['Kong 1.5 prometheus 0.6 没有 Consumer 或工作区原生标签；归属由抓取时验证的当前 epoch 提供', '当前 epoch 的首个 counter 样本只作基线；重命名、标签和工作区变更形成历史缺口', '未命中 Service 的请求（包括部分路由前 404）不计入原生请求指标', '节点表示已登记 Admin 端点实际观察到的节点，不能发现负载均衡地址后的完整拓扑', '直连 Admin API 可绕过软隔离，Kong 1.5 缺少配置 CAS'],
+      limitations: ['Kong prometheus 0.6 没有 Consumer 或工作区原生标签；归属由抓取时验证的当前 epoch 提供', '当前 epoch 的首个 counter 样本只作基线；重命名、标签和工作区变更形成历史缺口', '未命中 Service 的请求（包括部分路由前 404）不计入原生请求指标', '节点表示已登记 Admin 端点实际观察到的节点，不能发现负载均衡地址后的完整拓扑', '直连 Admin API 可绕过软隔离，Kong 缺少配置 CAS'],
       setupModes: ['native_prometheus', 'collector'], executionMode: cluster.execution_mode,
     };
     if (connection) await this.sources.assertCurrent(cid, connection);
@@ -112,7 +113,7 @@ export class VitalsService {
     if (body.confirmed !== true || body.confirm_name !== cluster.name) throw new BadRequestException({ code: 'CONFIRMATION_REQUIRED', message: '请二次确认集群名称；启用全局监控会影响全部工作区' });
     if (!['native_prometheus', 'collector'].includes(body.mode as string) || !actor.idempotencyKey) throw new BadRequestException({ code: 'INVALID_METRICS_SETUP' });
     if (cluster.execution_mode === 'approval') throw new ConflictException({ code: 'APPROVAL_REQUIRED', message: '此集群配置须工单审批，未直接创建监控插件' });
-    if (!/^1\.5\.\d+$/.test(cluster.version || '') || !cluster.enabled_plugins?.includes('prometheus')) throw new ConflictException({ code: 'KONG_METRICS_UNAVAILABLE' });
+    if (!isSupportedKong(cluster.version || '') || !cluster.enabled_plugins?.includes('prometheus')) throw new ConflictException({ code: 'KONG_METRICS_UNAVAILABLE' });
     const source = await this.sources.read(cid, metricsId(body.sourceId)!); if (source.type !== 'prometheus') throw new BadRequestException({ code: 'METRICS_SETUP_REQUIRES_PROMETHEUS' });
     const initial = await this.settings.get(cid), defaultWorkspace = await this.workspaces.resolve(cid), anchor = await this.workspaces.resolve(cid, workspaceId);
     const permissionVersion = await this.authz.permissionVersion(actor.user);

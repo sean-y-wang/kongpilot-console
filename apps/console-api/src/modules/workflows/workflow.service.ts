@@ -1,3 +1,4 @@
+import { isSupportedKong } from '../../infrastructure/kong/kong-capabilities';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { DbService } from '../../infrastructure/db.service';
@@ -7,6 +8,7 @@ import { KongService } from '../../infrastructure/kong/kong.service';
 import { KongExecutionContextService } from '../../infrastructure/kong/execution-context.service';
 import { AuthorizationService } from '../authorization/authorization.service';
 import { AuditService } from '../audit/audit.service';
+import { selfApprovalPermitted } from './workflow-approval-authority.service';
 import { EntityService } from '../entities/entities.service';
 import { type EntityActor, credentialKind, entityType, pageSize } from '../entities/entities.types';
 import { MutationService, type MutationContext } from '../mutations/mutation.service';
@@ -190,7 +192,8 @@ export class WorkflowService {
   private async summary(row:any,plan:WorkflowPlanV1,actor?:EntityActor):Promise<WorkflowSummary>{
     if(row.approval_format===2&&!this.approval)throw new ConflictException({code:'WORKFLOW_APPROVAL_AUTHORITY_UNAVAILABLE'});
     const can=async(action:'read'|'write'|'approve')=>{if(!actor)return false;try{await this.authorize(plan,actor,action);return true;}catch(error){if(error instanceof ForbiddenException)return false;throw error;}};
-    let approve=plan.approvalRequired&&row.state==='pending'&&row.requester_user_id!==actor?.user.id&&await can('approve'),reject=approve;
+    const selfRow=!!actor&&row.requester_user_id===actor.user.id;
+    let approve=plan.approvalRequired&&row.state==='pending'&&(!selfRow||await selfApprovalPermitted(this.db,actor!.user.id))&&await can('approve'),reject=approve&&!selfRow;
     if(approve&&row.approval_format===2){
       if(!this.approval)throw new ConflictException({code:'WORKFLOW_APPROVAL_AUTHORITY_UNAVAILABLE'});
       const stage=await this.db.one<any>("SELECT level,revision FROM workflow_stages WHERE workflow_id=$1 AND plan_revision=$2 AND state='active'",[row.id,row.plan_revision]);
@@ -209,7 +212,7 @@ export class WorkflowService {
     // A terminal state cannot prove a usable baseline or resolved outcomes.
     // Root's read-only verifier checks their real source/packet facts and grants.
     const rollbackPrepare=nativeWriteAllowed&&actor?(await this.entityExecutor?.canRollback(plan,actor))===true:false;
-    return{id:row.id,kind:row.kind,clusterId:row.cluster_id,workspaceId:row.workspace_id,...(plan.kind==='control-metadata'&&actor?{scopeSelectorWorkspaceId:actor.workspaceId??plan.workspaceId}:{}),name:row.kind,revision:row.revision,planRevision:row.plan_revision,planHash:row.plan_hash,state:row.state,executionMode:row.execution_mode,approvalRequired:row.approval_required,createdAt:new Date(row.created_at).toISOString(),expiresAt:new Date(row.expires_at).toISOString(),...((plan as WorkflowPlanV1&{scheduling?:unknown}).scheduling?{scheduled:true as const}:{}),...(row.approval_format===2?{approval:await this.approval!.projection(plan)}:{}),capabilities:Object.freeze({approve,reject,cancel:['pending','approved'].includes(row.state)&&row.requester_user_id===actor?.user.id,execute:plan.kind==='native-change'?nativeExecutable:executable,reconcileMetadata,abandonRejectedIssue,entityPreflight,rollbackPrepare})};
+    return{id:row.id,kind:row.kind,clusterId:row.cluster_id,workspaceId:row.workspace_id,...(row.self_approved===true?{selfApproved:true}:{}),...(plan.kind==='control-metadata'&&actor?{scopeSelectorWorkspaceId:actor.workspaceId??plan.workspaceId}:{}),name:row.kind,revision:row.revision,planRevision:row.plan_revision,planHash:row.plan_hash,state:row.state,executionMode:row.execution_mode,approvalRequired:row.approval_required,createdAt:new Date(row.created_at).toISOString(),expiresAt:new Date(row.expires_at).toISOString(),...((plan as WorkflowPlanV1&{scheduling?:unknown}).scheduling?{scheduled:true as const}:{}),...(row.approval_format===2?{approval:await this.approval!.projection(plan)}:{}),capabilities:Object.freeze({approve,reject,cancel:['pending','approved'].includes(row.state)&&row.requester_user_id===actor?.user.id,execute:plan.kind==='native-change'?nativeExecutable:executable,reconcileMetadata,abandonRejectedIssue,entityPreflight,rollbackPrepare})};
   }
   async get(cid:string,id:string,actor:EntityActor):Promise<any>{return this.withActor(cid,actor,'read',async()=>{
     const terminal=await this.db.one<any>("SELECT workspace_id FROM workflows WHERE id=$1 AND cluster_id=$2 AND kind='control-metadata' AND state='succeeded' AND requester_user_id=$3",[workflowId(id),cid,actor.user.id]);
@@ -249,7 +252,10 @@ export class WorkflowService {
     const binding=this.secrets.fingerprint({cid,wid:ws.id,actor:actor.user.id,version,size,state:query.state??null,view:query.view??'all'}),offset=this.cursors.decode(query.cursor,binding)?.offset??0;
     if(!Number.isInteger(offset)||offset<0)throw new BadRequestException({code:'INVALID_CURSOR'});
     const rows=await this.db.query<any>(`SELECT * FROM workflows w WHERE cluster_id=$1 AND (workspace_id=$2 OR (kind='control-metadata' AND EXISTS(SELECT 1 FROM control_change_intents i WHERE i.id=w.subject_id AND i.workflow_id=w.id AND i.cluster_id=w.cluster_id AND i.resource='workspaces' AND i.resource_id=$2))) AND ($8::boolean=false OR kind='control-metadata') AND ($3::text IS NULL OR state=$3) AND ($4::text<>'submitted' OR requester_user_id=$5) ORDER BY created_at DESC,id DESC LIMIT $6 OFFSET $7`,[cid,ws.id,query.state??null,query.view??'all',actor.user.id,size,offset,ws.status==='deleted']);
-    const items=[];for(const row of rows){
+    // Rows are independent: evaluate them with bounded concurrency (each check is a
+    // chain of sequential DB round trips), then keep the original order and the
+    // first fatal error exactly as the sequential loop did.
+    const one=async(row:any):Promise<any>=>{
       // Invalid sealed plans remain fatal. Only current domain scope changes
       // are filtered below; they never authorize a historical write.
       const {plan}=await this.plans.load(cid,row.workspace_id,row.id);
@@ -258,21 +264,31 @@ export class WorkflowService {
           assertControlMetadataPlan(plan);
           if(!this.controlCompletion)throw new ConflictException({code:'CONTROL_METADATA_COMPLETION_UNAVAILABLE'});
           const receipt=await this.controlCompletion.terminalReceipt(plan,actor);
-          items.push({id:plan.workflowId,kind:plan.kind,clusterId:cid,workspaceId:plan.workspaceId,scopeSelectorWorkspaceId:actor.workspaceId??plan.workspaceId,
+          return({id:plan.workflowId,kind:plan.kind,clusterId:cid,workspaceId:plan.workspaceId,scopeSelectorWorkspaceId:actor.workspaceId??plan.workspaceId,
             name:plan.kind,revision:receipt.revision,planRevision:plan.planRevision,planHash:receipt.planHash,state:receipt.state,executionMode:'approval',approvalRequired:true,
             createdAt:row.created_at,expiresAt:plan.expiresAt,capabilities:{approve:false,reject:false,cancel:false,execute:false}});
-          continue;
         }
         await this.authorize(plan,actor,query.view==='pending-my-approval'?'approve':'read');
-        if(query.view==='pending-my-approval'&&(row.state!=='pending'||!row.approval_required||row.requester_user_id===actor.user.id))continue;
-        const item=await this.summary(row,plan,actor);if(query.view==='pending-my-approval'&&!item.capabilities.approve&&!item.capabilities.reject)continue;items.push(item);
+        if(query.view==='pending-my-approval'&&(row.state!=='pending'||!row.approval_required||row.requester_user_id===actor.user.id&&!await selfApprovalPermitted(this.db,actor.user.id)))return null;
+        const item=await this.summary(row,plan,actor);if(query.view==='pending-my-approval'&&!item.capabilities.approve&&!item.capabilities.reject)return null;return(item);
       }catch(error){
         const response=error instanceof ConflictException?error.getResponse():null;
         const code=response&&typeof response==='object'&&'code' in response?response.code:null;
-        if(error instanceof ForbiddenException)continue;
-        if(plan.kind==='control-metadata'&&['CONTROL_SCOPE_CHANGED','CONTROL_APPROVAL_SCOPE_REQUIRED','CONTROL_ANCHOR_WORKSPACE_REQUIRED'].includes(String(code)))continue;
+        if(error instanceof ForbiddenException)return null;
+        if(plan.kind==='control-metadata'&&['CONTROL_SCOPE_CHANGED','CONTROL_APPROVAL_SCOPE_REQUIRED','CONTROL_ANCHOR_WORKSPACE_REQUIRED'].includes(String(code)))return null;
+        // A stale IAM change (its before-graph moved on, or it expired) can no longer be approved; it must not poison the whole list.
+        if(plan.kind==='iam-metadata'&&query.view==='pending-my-approval'&&['IAM_WORKFLOW_METADATA_CHANGED','IAM_CHANGE_INTENT_EXPIRED_OR_CHANGED'].includes(String(code)))return null;
         throw error;
       }
+    };
+    const settled=await mapBounded(rows,4,one);const items=[];
+    for(const result of settled){if(result.status==='rejected')throw result.reason;if(result.value)items.push(result.value);}
+    // Display-only tally for single-approval (format 1) workflows; one batched read.
+    const tallyIds=items.filter((item:any)=>item.approvalRequired&&!item.approval&&typeof item.planRevision==='number').map((item:any)=>item.id);
+    if(tallyIds.length){
+      const tallies=await this.db.query<any>('SELECT workflow_id,plan_revision,decision,count(*)::int AS n FROM workflow_approvals WHERE workflow_id=ANY($1::uuid[]) GROUP BY workflow_id,plan_revision,decision',[tallyIds]);
+      for(const item of items as any[]){if(!tallyIds.includes(item.id))continue;const mine=tallies.filter(t=>t.workflow_id===item.id&&Number(t.plan_revision)===item.planRevision);
+        item.approvalTally={approvals:mine.filter(t=>t.decision==='approve').reduce((a,t)=>a+Number(t.n),0),rejections:mine.filter(t=>t.decision==='reject').reduce((a,t)=>a+Number(t.n),0),required:1};}
     }
     if(await this.authz.permissionVersion(actor.user)!==version)throw new ForbiddenException({code:'PERMISSIONS_CHANGED'});
     return{items,size,total:null,nextCursor:rows.length===size?this.cursors.encode(binding,{offset:offset+size}):null};
@@ -285,7 +301,8 @@ export class WorkflowService {
     const replayDecision=await this.db.one<any>('SELECT * FROM workflow_approvals WHERE cluster_id=$1 AND workspace_id=$2 AND approver_id=$3 AND idempotency_key=$4',[cid,ws.id,actor.user.id,key]);
     if(replayDecision){const event=await this.db.one<any>("SELECT safe_metadata FROM workflow_events WHERE workflow_id=$1 AND actor_id=$2 AND action=$3 AND safe_metadata->>'key'=$4 ORDER BY created_at DESC LIMIT 1",[id,actor.user.id,`decision.${decision}`,key]);if(replayDecision.workflow_id!==id||replayDecision.decision!==decision||event?.safe_metadata?.requestHash!==this.secrets.fingerprint(value))throw new ConflictException({code:'IDEMPOTENCY_CONFLICT'});return {entity:await this.summary(loaded.row,loaded.plan,actor),decisionCompleted:true};}
     if(typeof value.planHash!=='string'||value.planHash!==loaded.row.plan_hash||value.revision!==loaded.row.revision)throw new ConflictException({code:'WORKFLOW_PLAN_CHANGED'});
-    if(!loaded.plan.approvalRequired||loaded.row.requester_user_id===actor.user.id)throw new ForbiddenException({code:'WORKFLOW_SELF_APPROVAL_FORBIDDEN'});
+    const selfVote=loaded.row.requester_user_id===actor.user.id;
+    if(!loaded.plan.approvalRequired||selfVote&&(decision!=='approve'||!await selfApprovalPermitted(this.db,actor.user.id)))throw new ForbiddenException({code:'WORKFLOW_SELF_APPROVAL_FORBIDDEN'});
     if(loaded.plan.kind==='native-change'&&decision==='approve')await this.plans.revalidateEntityChange(loaded.plan,actor,'approve');
     const reason=typeof value.reason==='string'?value.reason.trim().slice(0,2048):'';
     await this.redis.withLock(`workflow:${id}`,()=>this.db.transaction(async tx=>{
@@ -299,7 +316,7 @@ export class WorkflowService {
         await tx.one('SELECT version FROM iam_epoch WHERE singleton=true FOR SHARE');
         const vote={reviewerId:actor.user.id,level:Number(value.level),stageRevision:Number(value.stageRevision),candidateVersion:Number(value.candidateVersion),decision};
         await this.approval.assertCanVote(loaded.plan,vote,tx);if(decision==='approve')await this.approval.assertVoteFeasible(loaded.plan,actor.user.id,vote.level,tx);
-        await tx.exec(`INSERT INTO workflow_approvals(cluster_id,workspace_id,workflow_id,plan_revision,plan_hash,level,approver_id,decision,reason,request_id,idempotency_key,candidate_version,candidate_manifest_hmac,stage_revision) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,[cid,ws.id,id,current.plan_revision,current.plan_hash,vote.level,actor.user.id,decision,reason,actor.requestId??null,key,vote.candidateVersion,current.candidate_manifest_hmac,vote.stageRevision]);
+        await tx.exec(`INSERT INTO workflow_approvals(cluster_id,workspace_id,workflow_id,plan_revision,plan_hash,level,approver_id,decision,reason,request_id,idempotency_key,candidate_version,candidate_manifest_hmac,stage_revision,is_self_approval) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,[cid,ws.id,id,current.plan_revision,current.plan_hash,vote.level,actor.user.id,decision,reason,actor.requestId??null,key,vote.candidateVersion,current.candidate_manifest_hmac,vote.stageRevision,selfVote]);
         const stage=await tx.one<any>('SELECT required_approvals FROM workflow_stages WHERE workflow_id=$1 AND plan_revision=$2 AND level=$3 FOR UPDATE',[id,current.plan_revision,vote.level]);
         const count=await tx.one<any>("SELECT count(*)::integer AS votes FROM workflow_approvals WHERE workflow_id=$1 AND plan_revision=$2 AND level=$3 AND decision='approve'",[id,current.plan_revision,vote.level]);
         const complete=decision==='approve'&&count?.votes===stage?.required_approvals;
@@ -311,28 +328,31 @@ export class WorkflowService {
           if(next)requirePortalCas(await tx.exec("UPDATE workflow_stages SET state='active',revision=revision+1,activated_at=now(),updated_at=now() WHERE workflow_id=$1 AND plan_revision=$2 AND level=$3 AND revision=$4 AND state='pending'",[id,current.plan_revision,next.level,next.revision]));
           else{await this.approval.sealApprovalSet(loaded.plan,tx);state='approved';}
         }
-        requirePortalCas(await tx.exec('UPDATE workflows SET state=$2,approved_by=$3,approved_at=$4,revision=revision+1,updated_at=now() WHERE id=$1 AND revision=$5',[id,state,state==='approved'?actor.user.id:null,state==='approved'?new Date():null,current.revision]));
+        requirePortalCas(await tx.exec('UPDATE workflows SET state=$2,approved_by=$3,approved_at=$4,self_approved=$6,revision=revision+1,updated_at=now() WHERE id=$1 AND revision=$5',[id,state,state==='approved'?actor.user.id:null,state==='approved'?new Date():null,current.revision,state==='approved'&&selfVote]));
         decisionResultState=state;
       }else{
-      await tx.exec(`INSERT INTO workflow_approvals(cluster_id,workspace_id,workflow_id,plan_revision,plan_hash,level,approver_id,decision,reason,request_id,idempotency_key) VALUES($1,$2,$3,$4,$5,1,$6,$7,$8,$9,$10)`,[cid,ws.id,id,current.plan_revision,current.plan_hash,actor.user.id,decision,reason,actor.requestId??null,key]);
+      await tx.exec(`INSERT INTO workflow_approvals(cluster_id,workspace_id,workflow_id,plan_revision,plan_hash,level,approver_id,decision,reason,request_id,idempotency_key,is_self_approval) VALUES($1,$2,$3,$4,$5,1,$6,$7,$8,$9,$10,$11)`,[cid,ws.id,id,current.plan_revision,current.plan_hash,actor.user.id,decision,reason,actor.requestId??null,key,selfVote]);
       await tx.exec("UPDATE workflow_stages SET state=$2,completed_at=now(),updated_at=now() WHERE workflow_id=$1 AND plan_revision=$3",[id,decision==='approve'?'approved':'rejected',current.plan_revision]);
-      requirePortalCas(await tx.exec(`UPDATE workflows SET state=$2,approved_by=$3,approved_at=$4,revision=revision+1,updated_at=now() WHERE id=$1 AND revision=$5`,[id,decision==='approve'?'approved':'rejected',decision==='approve'?actor.user.id:null,decision==='approve'?new Date():null,current.revision]));
+      requirePortalCas(await tx.exec(`UPDATE workflows SET state=$2,approved_by=$3,approved_at=$4,self_approved=$6,revision=revision+1,updated_at=now() WHERE id=$1 AND revision=$5`,[id,decision==='approve'?'approved':'rejected',decision==='approve'?actor.user.id:null,decision==='approve'?new Date():null,current.revision,decision==='approve'&&selfVote]));
       }
       await tx.exec(`INSERT INTO workflow_events(cluster_id,workspace_id,workflow_id,plan_revision,plan_hash,actor_type,actor_id,action,result,safe_metadata,request_id) VALUES($1,$2,$3,$4,$5,'user',$6,$7,'success',$8::jsonb,$9)`,[cid,ws.id,id,current.plan_revision,current.plan_hash,actor.user.id,`decision.${decision}`,JSON.stringify({key,requestHash:this.secrets.fingerprint(value)}),actor.requestId??null]);
       const action=current.approval_format===2&&decision==='approve'&&decisionResultState!=='approved'?'workflow.approval.progress':`workflow.${decision}`;
-      await this.audit.append({actorId:actor.user.id,clusterId:cid,workspaceId:ws.id,entityType:'workflows',entityId:id,workflowId:id,action,requestId:actor.requestId,ip:actor.ip,after:{planHash:current.plan_hash,reason,...(current.approval_format===2?{level:Number(value.level),stageState:(await tx.one<any>('SELECT state FROM workflow_stages WHERE workflow_id=$1 AND plan_revision=$2 AND level=$3',[id,current.plan_revision,Number(value.level)]))?.state,workflowState:decisionResultState}:{})},result:'success',scopeHints:this.workflowScopeHints(ws.id,id)},tx);
+      await this.audit.append({actorId:actor.user.id,clusterId:cid,workspaceId:ws.id,entityType:'workflows',entityId:id,workflowId:id,action,requestId:actor.requestId,ip:actor.ip,after:{planHash:current.plan_hash,reason,...(selfVote?{selfApproval:true,selfApprovalOverride:'super_admin'}:{}),...(current.approval_format===2?{level:Number(value.level),stageState:(await tx.one<any>('SELECT state FROM workflow_stages WHERE workflow_id=$1 AND plan_revision=$2 AND level=$3',[id,current.plan_revision,Number(value.level)]))?.state,workflowState:decisionResultState}:{})},result:'success',scopeHints:this.workflowScopeHints(ws.id,id)},tx);
       if(decision==='reject'&&decisionResultState==='rejected')await restoreUnusedPortalCredentialChange(tx,{clusterId:cid,workspaceId:ws.id,workflowId:id,kind:loaded.plan.kind,workflowTerminal:'rejected'});
     }));
     const updated=await this.plans.load(cid,ws.id,id);if(decision==='approve'&&value.execute===true&&updated.row.state==='approved'&&!(updated.plan as WorkflowPlanV1 & {scheduling?:unknown}).scheduling)return this.execute(cid,id,{revision:updated.row.revision,planHash:updated.row.plan_hash,confirmed:true,confirm_name:updated.row.kind},{...actor,idempotencyKey:`execute-${this.secrets.fingerprint({key,id}).slice(0,48)}`});return{entity:await this.summary(updated.row,updated.plan,actor)};
   });}
   async cancel(cid:string,id:string,body:unknown,actor:EntityActor):Promise<any>{return this.withActor(cid,actor,'write',async()=>{
-    const value=portalObject(body,['revision','confirmed','confirm_name']),key=workflowKey(actor.idempotencyKey),{ws,loaded}=await this.loadForAction(cid,id,actor,'write');await this.authorize(loaded.plan,actor,'write');portalConfirm(value,loaded.row.kind);portalRevision(value.revision);
+    const value=portalObject(body,['revision','confirmed','confirm_name']),key=workflowKey(actor.idempotencyKey),{ws,loaded}=await this.loadForAction(cid,id,actor,'write');
+    // Cancelling is de-escalating: an IAM change stays cancellable by its requester from any live session and after its before-graph moved on;
+    // execution keeps the authoring-session and freshness checks.
+    const cancelAction=loaded.plan.kind==='iam-metadata'?'read':'write';await this.authorize(loaded.plan,actor,cancelAction);portalConfirm(value,loaded.row.kind);portalRevision(value.revision);
     if(loaded.row.requester_user_id!==actor.user.id)throw new ForbiddenException({code:'WORKFLOW_REQUESTER_REQUIRED'});
     return this.redis.withLock(`workflow-decision:${actor.user.id}:${cid}:${ws.id}:${key}`,()=>this.redis.withLock(`workflow:${id}`,()=>this.db.transaction(async tx=>{
       const old=await tx.one<any>("SELECT workflow_id,safe_metadata FROM workflow_events WHERE cluster_id=$1 AND workspace_id=$2 AND actor_id=$3 AND action='decision.cancel' AND safe_metadata->>'key'=$4",[cid,ws.id,actor.user.id,key]);
       if(old){if(old.workflow_id!==id||old.safe_metadata?.requestHash!==this.secrets.fingerprint(value))throw new ConflictException({code:'IDEMPOTENCY_CONFLICT'});return{entity:await this.summary((await this.plans.load(cid,ws.id,id,tx)).row,loaded.plan,actor),decisionCompleted:true};}
       const collision=await tx.one<any>(`SELECT id FROM workflows WHERE cluster_id=$1 AND workspace_id=$2 AND requester_user_id=$3 AND idempotency_key=$4 UNION ALL SELECT id FROM workflow_approvals WHERE cluster_id=$1 AND workspace_id=$2 AND approver_id=$3 AND idempotency_key=$4 LIMIT 1`,[cid,ws.id,actor.user.id,key]);if(collision)throw new ConflictException({code:'IDEMPOTENCY_CONFLICT'});
-      const version=await this.authz.permissionVersion(actor.user);await this.authorize(loaded.plan,actor,'write');
+      const version=await this.authz.permissionVersion(actor.user);await this.authorize(loaded.plan,actor,cancelAction);
       requirePortalCas(await tx.exec("UPDATE workflows SET state='cancelled',cancelled_at=now(),revision=revision+1,updated_at=now() WHERE id=$1 AND revision=$2 AND plan_hash=$3 AND state IN ('pending','approved')",[id,value.revision,loaded.row.plan_hash]));
       if(loaded.row.approval_format===2)await tx.exec("UPDATE workflow_stages SET state='skipped',revision=revision+1,completed_at=now(),updated_at=now() WHERE workflow_id=$1 AND plan_revision=$2 AND state IN ('pending','active')",[id,loaded.row.plan_revision]);
       else await tx.exec("UPDATE workflow_stages SET state='skipped',completed_at=now(),updated_at=now() WHERE workflow_id=$1 AND plan_revision=$2 AND state IN ('pending','active','approved')",[id,loaded.row.plan_revision]);
@@ -669,7 +689,7 @@ export class WorkflowService {
     const version=await this.authz.permissionVersion(actor.user);if(expectedVersion&&version!==expectedVersion)throw new ForbiddenException({code:'PERMISSIONS_CHANGED'});
     const cluster=await tx.one<any>(`SELECT admin_url,transport_scope,revision,execution_mode,status,version FROM clusters WHERE id=$1 AND deleted_at IS NULL${tx!==this.db?' FOR SHARE':''}`,[cid]);
     const workspace=await tx.one<any>(`SELECT revision,status FROM workspaces WHERE id=$1 AND cluster_id=$2${tx!==this.db?' FOR SHARE':''}`,[wid,cid]);
-    if(!cluster||cluster.status==='disabled'||!/^1\.5\.\d+$/.test(cluster.version??'')||transportScopeFor(cluster.admin_url,cluster.transport_scope)!==plan.scope.transportScope
+    if(!cluster||cluster.status==='disabled'||!isSupportedKong(cluster.version??'')||transportScopeFor(cluster.admin_url,cluster.transport_scope)!==plan.scope.transportScope
       ||cluster.revision!==plan.scope.clusterRevision||cluster.execution_mode!==plan.executionMode||!workspace||workspace.status!=='active'||workspace.revision!==plan.scope.workspaceRevision)throw new ConflictException({code:'WORKFLOW_SCOPE_CHANGED'});
     const grant=await tx.one<any>('SELECT * FROM portal_application_grants WHERE id=$1 AND cluster_id=$2 AND workspace_id=$3',[plan.subject.id,cid,wid]);
     if(!grant||grant.transport_scope!==plan.scope.transportScope||grant.workflow_id!==plan.workflowId)throw new ConflictException({code:'PORTAL_REJECTED_ISSUE_PROOF_INVALID'});
@@ -822,4 +842,10 @@ export class WorkflowService {
     }
     return{id:execution?.id??row.id,workflowId:row.id,executionId:execution?.id??null,clusterId:row.cluster_id,workspaceId:row.workspace_id,...(plan.kind==='control-metadata'?{kind:'control-metadata' as const,scopeSelectorWorkspaceId:actor.workspaceId??plan.workspaceId}:{}),idempotencyKey:row.idempotency_key,state:execution?.state??row.state,revision:row.revision,planHash:row.plan_hash,executionMode:row.execution_mode,approvalRequired:row.approval_required,steps:rows.map(step=>({id:step.id,name:step.step_key,state:step.state,operationId:step.operation_id??step.safe_result?.nativeOperationId??null,remoteStarted:step.kind==='metadata'?step.state!=='pending':step.safe_result?.remoteStarted===true,remoteCompleted:step.kind==='metadata'?step.state==='succeeded':step.safe_result?.remoteCompleted===true,recycleEntryId:step.recycle_entry_id,errorCode:step.error_code})),metadataRecovery,issueAbandonment,propagation:execution?.state==='succeeded'?'acknowledged':execution?'pending':'not_started'};
   }
+}
+
+async function mapBounded<T,R>(values:readonly T[],limit:number,fn:(value:T)=>Promise<R>):Promise<PromiseSettledResult<R>[]>{
+  const out:PromiseSettledResult<R>[]=new Array(values.length);let next=0;
+  const worker=async()=>{while(next<values.length){const index=next++;try{out[index]={status:'fulfilled',value:await fn(values[index])};}catch(reason){out[index]={status:'rejected',reason};}}};
+  await Promise.all(Array.from({length:Math.min(limit,values.length)},worker));return out;
 }

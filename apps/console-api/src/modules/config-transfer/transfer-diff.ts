@@ -7,7 +7,7 @@ import { assertCompleteCaptureGraph } from './deck-serializer';
 import { configurationNativeIdentity } from './deck-normalizer';
 import type { DiffOptions, NormalizedTransferGraph, TransferDiff, TransferChange, TransferObject } from './transfer.types';
 import { transferFail } from './transfer.types';
-import {compareCapturedSchemas} from './schema-comparison';
+import {capturedSchemasCompatible} from './schema-comparison';
 import {rollbackSchemasCompatible} from './rollback-schema-comparison';
 
 const equal = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonicalJson(b);
@@ -39,7 +39,12 @@ function currentPayload(object: CaptureObject, graph: CaptureGraph): Record<stri
   return normalizeEntityPayload(writableCapturedPayload(object.payload, object.entityType), graph.schemas, object.entityType, object.credentialKind);
 }
 function addCreateTags(object: TransferObject, target: NormalizedTransferGraph, body: Record<string, unknown>): void {
-  if (!Object.hasOwn(schemaFields(entitySchema(target.schemas, object.entityType, object.credentialKind)), 'tags')) transferFail('CONFIGURATION_WORKSPACE_SCHEMA_UNSUPPORTED');
+  if (!Object.hasOwn(schemaFields(entitySchema(target.schemas, object.entityType, object.credentialKind)), 'tags')) {
+    // Kong <1.4 credential DAOs have no tags column. A credential is always scoped by its
+    // tag-scoped parent Consumer, so the sealed body carries no tags (Kong rejects unknown fields).
+    if (object.entityType === 'credentials') { delete body.tags; return; }
+    transferFail('CONFIGURATION_WORKSPACE_SCHEMA_UNSUPPORTED');
+  }
   const code = target.workspaceCodesById[object.objectWorkspaceId];
   if (!code) transferFail('CONFIGURATION_UNKNOWN_WORKSPACE_TAG');
   body.tags = [...new Set([...(Array.isArray(body.tags) ? body.tags : []), workspaceTag(code)])].sort();
@@ -50,7 +55,7 @@ export function diffTransferGraphs(baseline: CaptureGraph, target: NormalizedTra
   assertCompleteCaptureGraph(baseline);
   const mode = options.mode ?? 'merge';
   if (mode === 'rollback' && options.rollbackBaselineVerified !== true) transferFail('CONFIGURATION_FRESH_ROLLBACK_BASELINE_REQUIRED');
-  const schemaCompatible=mode==='rollback'?rollbackSchemasCompatible(baseline.schemas,target.schemas,target.objects.filter(object=>object.entityType==='plugins').map(object=>object.payload.name as string)):compareCapturedSchemas(baseline.schemas,target.schemas).kong15ValidationEquivalent;
+  const schemaCompatible=mode==='rollback'?rollbackSchemasCompatible(baseline.schemas,target.schemas,target.objects.filter(object=>object.entityType==='plugins').map(object=>object.payload.name as string)):capturedSchemasCompatible(baseline.schemas,target.schemas);
   if (!sameScope(baseline.scope, target.scope) || baseline.kongVersion !== target.schemas.kongVersion || baseline.adapterVersion !== target.schemas.adapterVersion
     || !schemaCompatible) transferFail('CONFIGURATION_DIFF_SCOPE_MISMATCH');
   if (mode === 'sync' && options.syncConfirmed !== true) transferFail('CONFIGURATION_SYNC_CONFIRMATION_REQUIRED');
@@ -105,7 +110,7 @@ export function diffTransferGraphs(baseline: CaptureGraph, target: NormalizedTra
       if (!Object.keys(write).length) { unchangedCount++; continue; }
       // Real prepareInheritedUpdate always emits the full effective tag set,
       // even for a password-only or weight-only input. Freeze that exact tuple.
-      if (after.entityType === 'credentials' || after.entityType === 'targets') write.tags = structuredClone(effective.tags);
+      if ((after.entityType === 'credentials' || after.entityType === 'targets') && effective.tags !== undefined) write.tags = structuredClone(effective.tags);
       if (before.recovery.state !== 'complete') codes.add('CONFIGURATION_BEFORE_NOT_RECOVERABLE');
     }
     if (before?.managedBoundary && before.managedBoundary !== 'none') codes.add('CONFIGURATION_MANAGED_BOUNDARY');

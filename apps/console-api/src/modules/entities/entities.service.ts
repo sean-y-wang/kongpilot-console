@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { isIP } from 'node:net';
+import { X509Certificate } from 'node:crypto';
 import { KongService } from '../../infrastructure/kong/kong.service';
 import { decodeTag, encodeTag } from '../../infrastructure/kong/tags';
 import { filteredList } from '../../infrastructure/kong/filtered-list';
@@ -12,9 +13,9 @@ import { MutationService } from '../mutations/mutation.service';
 import { RecycleService } from '../recycle-bin/recycle.service';
 import { CredentialStoreService } from '../credentials/credential-store.service';
 import { AuditService } from '../audit/audit.service';
-import { inspectCertificate } from './certificates';
+import { certificateSummary, inspectCertificate } from './certificates';
 import { EntityIndexService } from './entity-index.service';
-import { WorkspaceResolverService, WorkspaceFilter } from '../workspaces/workspace-resolver.service';
+import { WorkspaceResolverService, WorkspaceFilter, withoutUnsupportedTags } from '../workspaces/workspace-resolver.service';
 import { confirmed, credentialKind, CREDENTIAL_KINDS, CREDENTIAL_SCHEMAS, EntityActor, entityType, identifier, ListQuery, objectBody, pageSize } from './entities.types';
 import type { EntityMutationPreparation, EntityPreparationReference } from './entity-change.types';
 import { entityReferenceId, normalizeEntityAuthorizationView } from './entity-reference';
@@ -119,7 +120,7 @@ export class EntityService {
     if (!credential && type !== 'targets') entityType(type);
     await this.authz.assertCluster(actor.user, clusterId, credential ? 'consumers' : type, 'read', actor.workspaceId);
     const schema = stripSensitiveSchemaDefaults(await this.kong.schema(clusterId, credential ? CREDENTIAL_SCHEMAS[credentialKind(type)] : type), this.secrets);
-    if (type === 'certificates' && Array.isArray(schema.fields)) return { ...schema, fields: [...schema.fields, { snis: { type: 'set', elements: { type: 'string' }, default: [], description: 'SNI 名称关联（Kong 1.5 Certificate Admin 路由）', console_relation: true } }] };
+    if (type === 'certificates' && Array.isArray(schema.fields)) return { ...schema, fields: [...schema.fields, { snis: { type: 'set', elements: { type: 'string' }, default: [], description: 'SNI 名称关联（Kong Certificate Admin 路由）', console_relation: true } }] };
     return schema;
   }
 
@@ -146,12 +147,17 @@ export class EntityService {
       const result = await this.index.search(clusterId, type, { ...query, workspaceId: actor.workspaceId, size, tags: this.queryTags(query.tags) }, actor.user);
       const items = reveal ? await Promise.all(result.items.map(item => this.raw(clusterId, type, item.id, 'read', actor))) : result.items;
       if (reveal) for (const item of items) await this.reveal(clusterId, actor, query, type, item);
-      return { ...result, items: items.map(item => this.display(item, reveal)) };
+      return { ...result, items: items.map(item => this.withCertificateSummary(type, item, this.display(item, reveal))) };
     }
     const params = { size, ...(scope.nativeTags ? { tags: scope.nativeTags } : {}) };
     const result = await filteredList(this.kong, clusterId, `/${type}`, params, query.cursor, await this.subject(actor, scope), items => this.visible(clusterId, type, actor, scope, items));
     if (reveal) for (const item of result.items) await this.reveal(clusterId, actor, query, type, item);
-    return { ...result, items: result.items.map(item => this.display(item, reveal)), workspace_id: actor.workspaceId };
+    return { ...result, items: result.items.map(item => this.withCertificateSummary(type, item, this.display(item, reveal))), workspace_id: actor.workspaceId };
+  }
+  private withCertificateSummary(type: string, source: any, view: any): any {
+    if (!['certificates', 'ca_certificates'].includes(type) || !view || typeof view !== 'object') return view;
+    const summary = certificateSummary(source?.cert);
+    return summary ? { ...view, certificate_summary: summary } : view;
   }
 
   @KongActorScope({ moduleArg: 1, queryArg: 3 })
@@ -179,6 +185,32 @@ export class EntityService {
     if (reveal) await this.authorizeReveal(clusterId, actor, type, entity);
     if (await this.authz.permissionVersion(actor.user) !== permissionVersion) throw new ForbiddenException({ code: 'PERMISSIONS_CHANGED', message: '查询期间授权已变更，请重新加载' });
     return { entity: this.display(entity, reveal), relations, ...(certificate ? { certificate } : {}) };
+  }
+
+  /** Batch-resolve referenced entity IDs to readable labels in one browser
+   * round-trip. Each reference goes through the same scoped read authorization
+   * as GET /entities/:type/:id; anything the actor may not read (or that no
+   * longer exists) comes back as { visible:false } with only its ID. */
+  async resolveReferences(clusterId: string, body: unknown, query: ListQuery, actor: EntityActor): Promise<{ items: EntityReferenceLabel[] }> {
+    const refs = (body as any)?.refs;
+    if (!Array.isArray(refs) || refs.length > 100) throw new BadRequestException({ code: 'ENTITY_REFERENCES_INVALID', message: '一次最多解析 100 个引用' });
+    const allowed = new Set(['services', 'routes', 'consumers', 'certificates', 'ca_certificates', 'snis', 'upstreams', 'plugins']);
+    const unique = new Map<string, { type: string; id: string }>();
+    for (const ref of refs) {
+      if (!ref || typeof ref.type !== 'string' || typeof ref.id !== 'string' || !allowed.has(ref.type) || !/^[A-Za-z0-9._~-]{1,128}$/.test(ref.id)) throw new BadRequestException({ code: 'ENTITY_REFERENCES_INVALID', message: '引用格式无效' });
+      unique.set(`${ref.type}:${ref.id}`, { type: ref.type, id: ref.id });
+    }
+    const scopedByType = new Map<string, EntityActor | null>();
+    for (const type of new Set([...unique.values()].map(ref => ref.type))) scopedByType.set(type, await this.scoped(clusterId, actor, query.workspaceId, type, 'read').catch(() => null));
+    const queue = [...unique.values()], items: EntityReferenceLabel[] = [];
+    const worker = async () => { for (let ref = queue.shift(); ref; ref = queue.shift()) {
+      const scoped = scopedByType.get(ref.type);
+      if (!scoped) { items.push({ ...ref, visible: false }); continue; }
+      try { items.push({ ...ref, visible: true, ...referenceLabel(ref.type, await this.raw(clusterId, ref.type, ref.id, 'read', scoped)) }); }
+      catch { items.push({ ...ref, visible: false }); }
+    } };
+    await Promise.all(Array.from({ length: Math.min(6, queue.length) }, worker));
+    return { items };
   }
 
   private async optionalRelation(load: () => Promise<any>, collection: boolean): Promise<any> {
@@ -567,7 +599,7 @@ export class EntityService {
       await this.target(clusterId, upstream.id, before.id, 'write', actor);
       return this.kong.request(clusterId, 'POST', `/upstreams/${identifier(upstream.id)}/targets`, payload);
     });
-    return { entity: this.display(entity), original_id: before.id, effective_id: entity.id, propagation, message: 'Kong 1.5 权重修改追加 Target 历史，新记录成为有效配置' };
+    return { entity: this.display(entity), original_id: before.id, effective_id: entity.id, propagation, message: '权重修改追加 Target 历史，新记录成为有效配置' };
   }
   @KongActorScope({ module: 'upstreams', action: 'delete' })
   async deleteTarget(clusterId: string, upstreamId: string, targetId: string, body: unknown, actor: EntityActor): Promise<any> {
@@ -629,9 +661,11 @@ export class EntityService {
     const consumer = existing?.consumer ?? await this.parentIdentity(clusterId, 'consumers', consumerId, kind, 'write', actor);
     const before = existing?.entity ?? null, input = this.input(body);
     this.assertParentField(input, 'consumer', consumer.id);
-    const payload = before
+    const payload = withoutUnsupportedTags(before
       ? await this.workspaces.prepareInheritedUpdate(clusterId, 'credentials', consumer, before, input, actor.workspaceId)
-      : await this.workspaces.prepareInheritedCreate(clusterId, 'credentials', consumer, input, actor.workspaceId);
+      : await this.workspaces.prepareInheritedCreate(clusterId, 'credentials', consumer, input, actor.workspaceId),
+      // Schema unavailable here: keep the tag; Kong-side validation below stays authoritative.
+      await Promise.resolve().then(() => this.kong.schema(clusterId, CREDENTIAL_SCHEMAS[kind])).catch(() => null));
     return { actor, type: kind, action, nativeId: before?.id ?? payload.id, before, payload,
       parent: { type: 'consumers', before: consumer }, references: [{ type: 'consumers', path: `/consumers/${identifier(consumer.id)}`, before: consumer, permissionAction: 'write', purpose: 'private-parent' }] };
   }
@@ -692,4 +726,23 @@ export class EntityService {
     confirmed(body, entity);
     return this.recycle.archiveAndDelete({ ...this.context(clusterId, 'credentials', 'delete', actor, entity.id, entity, undefined, { parentId: consumer.id, credentialKind: kind }), confirmName: objectBody(body).confirm_name }, true);
   }
+}
+
+export interface EntityReferenceLabel { type: string; id: string; visible: boolean; label?: string; detail?: string; expires_at?: string; expired?: boolean }
+/** Human label for a reference; secrets (keys, cert PEM) never leave the server. */
+export function referenceLabel(type: string, e: any): Pick<EntityReferenceLabel, 'label' | 'detail' | 'expires_at' | 'expired'> {
+  if (type === 'certificates' || type === 'ca_certificates') {
+    try {
+      const leaf = new X509Certificate(String(e?.cert ?? '').match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/)?.[0] ?? '');
+      const cn = /(?:^|\n)CN=([^\n]+)/.exec(leaf.subject)?.[1];
+      const sans = (leaf.subjectAltName ?? '').split(/,\s*/).filter(Boolean).map(v => v.replace(/^DNS:/, '')).slice(0, 5);
+      const expiresAt = new Date(leaf.validTo).toISOString();
+      return { label: cn ?? sans[0] ?? e?.id, detail: sans.length ? `SAN: ${sans.join(', ')}` : undefined, expires_at: expiresAt, expired: Date.parse(expiresAt) < Date.now() };
+    } catch { return { label: e?.id }; }
+  }
+  if (type === 'consumers') return { label: e?.username ?? e?.custom_id ?? e?.id, detail: e?.username && e?.custom_id ? `custom_id: ${e.custom_id}` : undefined };
+  if (type === 'services') return { label: e?.name ?? e?.host ?? e?.id, detail: e?.host ? `${e.protocol ?? 'http'}://${e.host}${e.port ? `:${e.port}` : ''}${e.path ?? ''}` : undefined };
+  if (type === 'routes') return { label: e?.name || [...(e?.hosts ?? []), ...(e?.paths ?? [])].slice(0, 2).join(' ') || e?.id, detail: [...(e?.hosts ?? []), ...(e?.paths ?? [])].slice(0, 4).join(' · ') || undefined };
+  if (type === 'plugins') return { label: e?.name ?? e?.id };
+  return { label: e?.name ?? e?.id };
 }

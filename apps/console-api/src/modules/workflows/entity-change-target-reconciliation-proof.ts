@@ -1,3 +1,4 @@
+import { isSupportedKong } from '../../infrastructure/kong/kong-capabilities';
 import {ConflictException} from '@nestjs/common';
 import {createHash} from 'node:crypto';
 import type {DbService} from '../../infrastructure/db.service';
@@ -118,7 +119,7 @@ async function certify(input:TargetReconciliationHistoryInput):Promise<Readonly<
  same(step.metadata,{intentId:source.intentId,intentRevision:source.intentRevision,materialHmac:source.materialHmac,changeDigest:source.changeDigest,packetManifestHmac:source.packetManifestHmac});
  if(material.version!==1||material.clusterId!==source.clusterId||material.workspaceId!==source.workspaceId||material.requesterId!==source.executionActorId||material.scope.transportScope!==plan.scope.transportScope
   ||changeDigest!==source.changeDigest||secrets.fingerprint(base)!==changeDigest||material.request.kind!=='target'||material.request.action!=='weight'||material.packets.length!==1
-  ||material.metadataObligations.length||!/^1\.5\.\d+(?:[-+].*)?$/.test(material.scope.kongVersion))throw invalid();
+  ||material.metadataObligations.length||!isSupportedKongBuild(material.scope.kongVersion))throw invalid();
  const packet=material.packets[0],operation=derivePreparedEntityWrite(packet),parentId=packet.parentId!,oldId=packet.originalNativeId!;
  if(operation.kind!=='target-weight'||packet.order!==1||packet.method!=='POST'||packet.credentialKind!==undefined||packet.dependencies.length||packet.body?.weight!==0
   ||packet.canonicalPath!==`/upstreams/${parentId}/targets`||packet.body?.id!==packet.nativeId||packet.body?.target!==(packet.before as any)?.target
@@ -235,8 +236,8 @@ async function historicalApprovalProof(tx:Pick<DbService,'one'|'query'>,secrets:
   ||new Set(votes.map(v=>`${v.level}:${v.approver_id}`)).size!==votes.length
   ||policy.distinctAcrossStages&&new Set(votes.map(v=>v.approver_id)).size!==votes.length)throw invalid();
  const reviewers=votes.map(v=>{bound(v);const stage=manifest.stages.find((s:any)=>s.level===v.level),c=stage?.candidates.find((c:any)=>c.userId===v.approver_id);
-  if(!uuid.test(v.id)||!uuid.test(v.approver_id)||v.approver_id===plan.requester.id||v.decision!=='approve'||!c||v.candidate_version!==w.candidate_version||v.candidate_manifest_hmac!==w.candidate_manifest_hmac)throw invalid();
-  return{approvalId:v.id,userId:v.approver_id,level:v.level,candidateVersion:v.candidate_version};});
+  if(!uuid.test(v.id)||!uuid.test(v.approver_id)||(v.is_self_approval===true?v.approver_id!==plan.requester.id||w.self_approved!==true:v.approver_id===plan.requester.id||!c)||v.decision!=='approve'||v.candidate_version!==w.candidate_version||v.candidate_manifest_hmac!==w.candidate_manifest_hmac)throw invalid();
+  return{approvalId:v.id,userId:v.approver_id,level:v.level,candidateVersion:v.candidate_version,...(v.is_self_approval===true?{selfApproval:true}:{})};});
  for(const[i,s]of stages.entries()){bound(s);const frozen=manifest.stages[i],p=policy.stages[i];
   if(s.level!==i+1||s.state!=='approved'||s.approval_format!==2||s.candidate_version!==w.candidate_version||s.candidate_manifest_hmac!==w.candidate_manifest_hmac
    ||s.stage_mode!==p.mode||frozen.level!==s.level||frozen.mode!==p.mode||!Array.isArray(frozen.candidates)||frozen.candidates.length>100||frozen.threshold!==(p.mode==='all'?frozen.candidates.length:p.threshold)
@@ -245,7 +246,7 @@ async function historicalApprovalProof(tx:Pick<DbService,'one'|'query'>,secrets:
  // Historical certification uses the original sealed policy and candidates,
  // never today's roles or sessions. Feasibility still forbids empty all-stages
  // and impossible distinct-reviewer policies; every actual vote remains bound.
- assertWorkflowCandidateFeasibility(manifest.stages,policy.distinctAcrossStages);
+ if(!reviewers.some((r:any)=>r.selfApproval===true))assertWorkflowCandidateFeasibility(manifest.stages,policy.distinctAcrossStages);
  if(!reviewers.some(r=>r.userId===w.approved_by&&r.level===policy.stages.length))throw invalid();
  const candidates=await tx.query<any>('SELECT * FROM workflow_candidates WHERE workflow_id=$1 AND plan_revision=$2 AND candidate_version=$3 ORDER BY level,user_id',[plan.workflowId,plan.planRevision,w.candidate_version]);
  const expected=manifest.stages.flatMap((s:any)=>s.candidates.map((c:any)=>({level:s.level,...c})));if(candidates.length!==expected.length
@@ -260,3 +261,5 @@ async function historicalApprovalProof(tx:Pick<DbService,'one'|'query'>,secrets:
  for(const member of members){bound(member);const r=reviewers.find(r=>r.approvalId===member.approval_id);if(!r||member.set_hmac!==set.set_hmac||member.user_id!==r.userId||member.level!==r.level||member.candidate_version!==w.candidate_version||member.candidate_manifest_hmac!==w.candidate_manifest_hmac)throw invalid();}
  return{id:set.id,hmac:set.set_hmac};
 }
+
+function isSupportedKongBuild(v: unknown): boolean { return typeof v === 'string' && isSupportedKong(v.replace(/[-+].*$/, '')); }

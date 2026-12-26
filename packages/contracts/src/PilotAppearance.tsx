@@ -23,7 +23,7 @@ export function PilotThemeProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     document.documentElement.dataset.appearance = mode;
     document.documentElement.style.colorScheme = mode;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', mode === 'dark' ? '#121820' : '#f7f8fa');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', mode === 'dark' ? '#0f1420' : '#f6f7fb');
   }, [mode]);
   const value = useMemo<AppearanceContextValue>(() => ({ mode, preference, select: next => {
     setPreference(next);

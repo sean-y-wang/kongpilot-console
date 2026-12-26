@@ -1,3 +1,4 @@
+import { isSupportedKong, kongCapabilities } from '../../infrastructure/kong/kong-capabilities';
 import {canonicalJson} from '../../infrastructure/secret.service';
 import type {CapturedSchemaBundle} from '../configuration/configuration.types';
 
@@ -38,13 +39,13 @@ function namedFields(schema:unknown,kong15Defaults=false):unknown{
  * Compare definitions without rewriting stored approvals or native schemas.
  * Explicit limits, defaults, checks and non-field arrays stay exact. */
 export function kong15SchemaValidationEquivalent(left:unknown,right:unknown,kongVersion:string):boolean{
- if(typeof kongVersion!=='string'||!/^1\.5\.\d+$/.test(kongVersion))return false;
+ if(typeof kongVersion!=='string'||!kongCapabilities(kongVersion).full)return false;
  try{return canonicalJson(namedFields(left,true))===canonicalJson(namedFields(right,true));}catch{return false;}
 }
 export function compareCapturedSchemas(left:CapturedSchemaBundle,right:CapturedSchemaBundle){
  const equality=(a:unknown,b:unknown)=>canonicalJson(a)===canonicalJson(b);
  const entries:Array<{kind:'entity'|'plugin';name:string;exactEqual:boolean;namedFieldOrderEquivalent:boolean;kong15ValidationEquivalent:boolean;valid:boolean;differences:Array<{path:string;kind:'missing'|'value'|'type'|'array-order'}>;differencesTruncated:boolean}>=[];
- const kong15=left.kongVersion===right.kongVersion&&/^1\.5\.\d+$/.test(left.kongVersion);
+ const kong15=left.kongVersion===right.kongVersion&&kongCapabilities(left.kongVersion).full;
  const safeKey=(name:string)=>/^[A-Za-z0-9_-]{1,100}$/.test(name)?name:'[field]';
  const differences=(a:any,b:any)=>{
   const items:Array<{path:string;kind:'missing'|'value'|'type'|'array-order'}>=[];let total=0;
@@ -79,4 +80,12 @@ export function compareCapturedSchemas(left:CapturedSchemaBundle,right:CapturedS
  return{readOnly:true,normalization:'named-record-fields-v1',...metadata,exactEqual:Object.values(metadata).every(Boolean)&&entries.every(e=>e.exactEqual),
   namedFieldOrderEquivalent:Object.values(metadata).every(Boolean)&&entries.every(e=>e.valid&&e.namedFieldOrderEquivalent),
   kong15ValidationEquivalent:kong15&&Object.values(metadata).every(Boolean)&&entries.every(e=>e.valid&&e.kong15ValidationEquivalent),schemas:entries};
+}
+/** Exact version-matched schema compatibility gate for supported Kong lines.
+ * Kong 1.5.x retains its lazy string-minimum equivalence; 1.3.x / 1.4.x require
+ * strict namedFieldOrderEquivalent (no len_min=1 relaxation); unsupported lines fail closed. */
+export function capturedSchemasCompatible(left:CapturedSchemaBundle,right:CapturedSchemaBundle):boolean{
+ if(!isSupportedKong(left.kongVersion)||left.kongVersion!==right.kongVersion)return false;
+ const compared=compareCapturedSchemas(left,right);
+ return kongCapabilities(left.kongVersion).full?compared.kong15ValidationEquivalent:compared.namedFieldOrderEquivalent;
 }

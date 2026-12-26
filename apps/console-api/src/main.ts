@@ -28,7 +28,7 @@ async function bootstrap(){
  app.use(cookieParser());
  app.use((req:any,res:any,next:any)=>{req.requestId=randomUUID();res.setHeader('X-Request-ID',req.requestId);res.setHeader('Cache-Control','no-store');const start=Date.now();execution.runHttp({configurationWait:configurationHttpWait(req.method,req.path),requestId:req.requestId,ip:req.ip,idempotencyKey:typeof req.headers['x-idempotency-key']==='string'&&/^[A-Za-z0-9._:-]{8,128}$/.test(req.headers['x-idempotency-key'])?req.headers['x-idempotency-key']:undefined},()=>{const close=execution.captureHttpCloser();res.once('finish',()=>{close();console.log(JSON.stringify({level:'info',requestId:req.requestId,method:req.method,path:typeof req.route?.path==='string'?req.route.path:'unmatched',status:res.statusCode,durationMs:Date.now()-start}));});res.once('close',close);next();});});
  app.setGlobalPrefix('api/v1');app.useGlobalInterceptors(new KongScopeInterceptor(execution),new EnvelopeInterceptor());app.useGlobalFilters(new ErrorFilter(app.get(RequestFailureAuditService)));
- const config=new DocumentBuilder().setTitle('KongPilot API').setVersion('0.1.0').setDescription('Kong OSS 1.5.x 控制台 BFF；所有网关操作通过集群上下文及权限验证').addCookieAuth('kongos_access').build();
+ const config=new DocumentBuilder().setTitle('KongPilot API').setVersion('0.1.0').setDescription('Kong OSS 1.3.x–1.5.x 控制台 BFF；所有网关操作通过集群上下文及权限验证').addCookieAuth('kongos_access').build();
  SwaggerModule.setup('api/docs',app,describeConsoleApi(SwaggerModule.createDocument(app,config)),{swaggerOptions:{withCredentials:true,persistAuthorization:false}});
  app.enableShutdownHooks();await app.listen(Number(process.env.PORT??3000),'0.0.0.0');
 }

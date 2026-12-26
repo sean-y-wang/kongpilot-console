@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Card, Collapse, Descriptions, Form, Input, Segmented, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
+import { abbreviateId, entityOptionLabel } from '../lib/abbreviate-id';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, ApiError, getApiActorId } from '../api/client';
@@ -18,7 +19,7 @@ import { WorkflowPolicies } from './WorkflowPolicies';
 import { WorkflowApprovalProgress } from './WorkflowApprovalProgress';
 import { EntitySchedulesPage } from './EntitySchedulesPage';
 import { WorkflowBusinessSchedulesPanel } from '../pages/WorkflowBusinessSchedulesPanel';
-import { activeWorkflowStage, workflowDecisionPayload, workflowKindLabels } from './workflows.model';
+import { activeWorkflowStage, workflowDecisionPayload, workflowKindLabels, workflowListProgressSummary } from './workflows.model';
 import { WorkflowEntityChanges, WorkflowNativeControls, WorkflowNativeDetails, workflowIdentity } from './WorkflowEntityChanges';
 import { clearWorkflowAttempt, workflowRejectionIsDefinitive, nativeWorkflowCan, readWorkflowAttempt, storeWorkflowAttempt, workflowActionReceiptComplete, workflowExecutionReceiptClosed, workflowCanPrepare, type WorkflowWriteAttempt } from './workflow-entity-change.model';
 import { workflowBoardColumn, workflowBoardColumns, workflowOverdue } from './workflow-board.model';
@@ -38,24 +39,34 @@ export function WorkflowsPage() {
     items={[{ key: 'orders', label: '变更工单', children: <WorkflowOrders /> }, ...(changesReadable ? [{ key: 'changes', label: '发起变更', children: <WorkflowEntityChanges key={`${scope.cid}:${scope.wid}:${scope.actor}:${scope.version}`} /> }] : []), ...(schedulesReadable ? [{ key: 'schedules', label: '定时变更', children: <EntitySchedulesPage key={`${scope.cid}:${scope.wid}:${scope.actor}:${scope.version}`} /> }] : []), ...(schedulesReadable&&user&&scope.wid?[{key:'business-schedules',label:'业务排程',children:<WorkflowBusinessSchedulesPanel key={`${scope.cid}:${scope.wid}:${scope.actor}:${scope.version}`} clusterId={scope.cid} workspaceId={scope.wid} actor={user} readonly={scope.workspace.writeBlocked||scope.workspace.readonlyWorkspace}/>}]:[]), ...(policiesReadable ? [{ key: 'policies', label: '审批政策', children: <WorkflowPolicies key={`${scope.cid}:${scope.wid}:${scope.actor}:${scope.version}`} /> }] : [])]} destroyOnHidden />
   </>;
 }
+const workflowStateColors: Record<string, string> = {
+  pending: 'processing', approved: 'cyan', executing: 'blue', succeeded: 'green',
+  rejected: 'red', failed: 'red', partial: 'orange', uncertain: 'orange',
+  cancelled: 'default', expired: 'default',
+};
 function WorkflowOrders() {
   const [state, setState] = useState(''), [mine, setMine] = useState('');
   const [display, setDisplay] = useState<'table' | 'board'>('table'), [now, setNow] = useState(Date.now);
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer); }, []);
   const filters = { ...(state ? { state } : {}), ...(mine ? { view: mine } : {}) }, query = usePortalPage<Workflow>('workflows', filters);
-  return <><Space wrap className="list-toolbar"><Select aria-label="工单状态" style={{ width: 170 }} value={state} onChange={setState}
+  const toolbar = <Space wrap className={display === 'table' ? 'entity-filter-bar' : 'list-toolbar'}><Select aria-label="工单状态" style={{ width: 170 }} value={state} onChange={setState}
     options={[{ value: '', label: '全部状态' }, ...['pending', 'approved', 'executing', 'succeeded', 'partial', 'uncertain', 'failed', 'rejected', 'cancelled', 'expired'].map(value => ({ value, label: portalStateLabels[value] }))]} />
     <Select aria-label="我的工单" style={{ width: 160 }} value={mine} onChange={setMine} options={[{ value: '', label: '当前授权范围' }, { value: 'submitted', label: '我提交的' }, { value: 'pending-my-approval', label: '待我审批' }]} />
     <Button onClick={() => void query.refetch()}>刷新</Button>
     <Segmented aria-label="工单展示方式" value={display} onChange={value => setDisplay(value as 'table' | 'board')} options={[{ value: 'table', label: '列表' }, { value: 'board', label: '看板' }]} />
-    </Space>{query.error && <QueryError error={query.error} />}
-    {display === 'table' ? <Table data-testid="workflow-list" rowKey="id" pagination={false} loading={query.isFetching} dataSource={query.data?.items ?? []} scroll={{ x: 900 }} columns={[
-      { title: '工单', render: (_, row) => <Link to={`/workflows/${row.id}`}>{workflowKindLabels[row.kind] ?? row.name} · {row.id.slice(0, 8)}</Link> },
+    </Space>;
+  if (display === 'table') return <>
+    {query.error && <QueryError error={query.error} />}
+    <Card className="table-card">{toolbar}<Table data-testid="workflow-list" rowKey="id" pagination={false} loading={query.isFetching} dataSource={query.data?.items ?? []} scroll={{ x: 900 }} columns={[
+      { title: '工单', render: (_, row) => <Link to={`/workflows/${row.id}`}>{workflowKindLabels[row.kind] ?? row.name} · <span className="mono" title={row.id}>{abbreviateId(row.id)}</span></Link> },
       { title: '执行模式', render: (_, row) => row.approvalRequired ? '工单审批' : '直接执行' },
-      { title: '状态', render: (_, row) => <Space size={4}><Tag>{portalStateLabels[row.state] ?? row.state}</Tag>{workflowOverdue(row, now) && <Tag color="warning">已逾期</Tag>}</Space> },
-      { title: '审批进度', render: (_, row) => { const stage = row.approval?.stages?.find(item => item.state === 'active'); return stage ? `${stage.name} · ${stage.votes}/${stage.threshold}` : row.approval?.stages?.length ? `${row.approval.stages.filter(item => item.state === 'approved').length}/${row.approval.stages.length} 阶段通过` : '—'; } },
-      { title: '提交时间', render: (_, row) => formatTime(row.createdAt) },
-    ]} /> : <div data-testid="workflow-board" aria-busy={query.isFetching}>
+      { title: '状态', render: (_, row) => <Space size={4}><Tag color={workflowStateColors[row.state] ?? 'default'}>{portalStateLabels[row.state] ?? row.state}</Tag>{workflowOverdue(row, now) && <Tag color="warning">已逾期</Tag>}</Space> },
+      { title: '审批进度', render: (_, row) => workflowListProgress(row) },
+      { title: '提交时间', render: (_, row) => <span className="table-time-cell">{formatTime(row.createdAt)}</span> },
+    ]} /><Pager query={query} /></Card>
+  </>;
+  return <>{toolbar}{query.error && <QueryError error={query.error} />}
+    <div data-testid="workflow-board" aria-busy={query.isFetching}>
       <Typography.Text type="secondary">第 {query.page} 页工单</Typography.Text>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', alignItems: 'start', gap: 16, marginTop: 12 }}>
         {workflowBoardColumns.map(column => {
@@ -63,16 +74,16 @@ function WorkflowOrders() {
           return <Card key={column.key} size="small" title={<Space>{column.title}<Tag>{rows.length}</Tag></Space>}>
             <div className="workflow-board-column-list" tabIndex={0} aria-label={`${column.title}工单列表`}><Space direction="vertical" size={12} style={{ width: '100%' }}>
               {rows.map(row => <Card key={row.id} size="small">
-                <Link to={`/workflows/${row.id}`}>{workflowKindLabels[row.kind] ?? row.name} · {row.id.slice(0, 8)}</Link>
-                <div style={{ marginTop: 8 }}><Tag>{portalStateLabels[row.state] ?? row.state}</Tag>{workflowOverdue(row, now) && <Tag color="warning">已逾期</Tag>}</div>
-                <Typography.Text type="secondary">{formatTime(row.createdAt)}</Typography.Text>
+                <Link to={`/workflows/${row.id}`}>{workflowKindLabels[row.kind] ?? row.name} · <span className="mono" title={row.id}>{abbreviateId(row.id)}</span></Link>
+                <div style={{ marginTop: 8 }}><Tag color={workflowStateColors[row.state] ?? 'default'}>{portalStateLabels[row.state] ?? row.state}</Tag>{workflowOverdue(row, now) && <Tag color="warning">已逾期</Tag>}</div>
+                <Typography.Text type="secondary" className="table-time-cell">{formatTime(row.createdAt)}</Typography.Text>
               </Card>)}
               {!rows.length && <Typography.Text type="secondary">本页暂无工单</Typography.Text>}
             </Space></div>
           </Card>;
         })}
       </div>
-    </div>}<Pager query={query} />
+    </div><Pager query={query} />
   </>;
 }
 export function WorkflowDetailPage() {
@@ -442,4 +453,16 @@ export function WorkflowIssueAbandonment({ workflow, sourceError, onComplete }: 
     {receipt && <Descriptions size="small" column={1} style={{ marginTop: 16 }} items={[{ key: 'execution', label: '原执行 ID', children: <code>{receipt.executionId}</code> }, { key: 'first', label: 'Consumer 创建', children: '明确失败' }, { key: 'later', label: '后续步骤', children: '3 个步骤未执行' }]} />}
     {certificate && <Alert style={{ marginTop: 16 }} type="success" showIcon message="预留关闭证书已核验" description={<span>证书：<code>{certificate.certificateId}</code>。原执行仍为失败，原 Key 未发放。如需访问，请由开发者重新申请并审批全新凭证。</span>} />}
   </Card>;
+}
+
+export function workflowListProgress(row: Workflow) {
+  const summary = workflowListProgressSummary(row);
+  if (summary.kind === 'stage-active') return summary.text;
+  if (summary.kind === 'stage-completed') return summary.selfApproved ? <Space size={4}><span>{summary.text}</span><Tag color="orange">自审批</Tag></Space> : summary.text;
+  if (summary.kind === 'not-required') return <Typography.Text type="secondary">无需审批</Typography.Text>;
+  if (summary.kind === 'empty') return '—';
+  if (summary.kind === 'rejected') return <Tag color="red">已驳回</Tag>;
+  if (summary.kind === 'approved') return <Space size={4}><Tag color="green">{summary.text}</Tag>{summary.selfApproved && <Tag color="orange">自审批</Tag>}</Space>;
+  if (summary.kind === 'pending') return <Tag color="processing">{summary.text}</Tag>;
+  return <Typography.Text type="secondary">{summary.text}</Typography.Text>;
 }
